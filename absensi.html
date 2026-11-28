@@ -46,26 +46,16 @@
                 </table>
             </div>
 
-            <!-- KONFIGURASI GOOGLE SHEETS OTOMATIS -->
             <div class="card">
-                <h4>🔗 Konfigurasi Google Sheets</h4>
-                <p class="hint">✅ URL sudah <strong>terkunci otomatis</strong> di semua HP. Tidak perlu input manual lagi.</p>
-                
+                <h4>🔗 Status Koneksi Google Sheets</h4>
                 <div class="url-status">
                     <span id="urlSource">🔒 URL Terkunci (Default)</span>
                 </div>
-                
-                <input type="text" id="sheetUrl" disabled>
-                
                 <div class="config-actions">
                     <button onclick="testConnection()" class="btn-primary btn-sm">🧪 Tes Koneksi</button>
-                    <button onclick="unlockUrl()" class="btn-outline btn-sm">🔓 Override URL</button>
-                    <button onclick="saveConfig()" class="btn-success btn-sm">💾 Simpan Override</button>
-                    <button onclick="resetToDefault()" class="btn-danger btn-sm">↩️ Reset Default</button>
+                    <button onclick="showAllAbsensi()" class="btn-success btn-sm">📊 Lihat Semua Data</button>
                 </div>
-                
                 <p id="testStatus" class="success"></p>
-                <p id="configStatus" class="success"></p>
             </div>
 
             <div class="card">
@@ -95,7 +85,6 @@
             <h3 id="guruNameDisplay">A FAISAL ISMAIL</h3>
         </div>
 
-        <!-- TAB BERANDA -->
         <div id="tabBeranda" class="guru-tab active">
             <div class="container">
                 <div class="welcome-card">
@@ -144,7 +133,6 @@
             </div>
         </div>
 
-        <!-- TAB RIWAYAT -->
         <div id="tabRiwayat" class="guru-tab">
             <div class="container">
                 <h3 class="section-title">Riwayat Absensi Saya</h3>
@@ -152,7 +140,6 @@
             </div>
         </div>
 
-        <!-- TAB PROFIL -->
         <div id="tabProfil" class="guru-tab">
             <div class="container">
                 <div class="card">
@@ -163,7 +150,6 @@
             </div>
         </div>
 
-        <!-- BOTTOM NAVIGATION -->
         <nav class="bottom-nav">
             <button class="bnav active" onclick="showGuruTab('tabBeranda',this)">
                 <svg width="24" height="24" viewBox="0 0 24 24" fill="currentColor"><path d="M10 20v-6h4v6h5v-8h3L12 3 2 12h3v8z"/></svg>
