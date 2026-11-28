@@ -1,16 +1,14 @@
 // ============================================================
-// KONFIGURASI GLOBAL (HARDCODE - OTOMATIS DI SEMUA HP)
+// KONFIGURASI GLOBAL - URL SPREADSHEET SUDAH DI-HARDCODE
 // ============================================================
 const ADMIN_USER = 'admin';
 const ADMIN_PASS = 'admin123';
 
-// URL Apps Script Web App (sudah di-hardcode, tidak perlu input manual lagi)
+// URL Apps Script Web App (OTOMATIS - TIDAK PERLU INPUT MANUAL)
 const SHEET_URL_DEFAULT = 'https://script.google.com/macros/s/AKfycby7a3bXA2LhVoJzecRgQc3_qfWVk-EWRLl5hrfvMjtnM8tF1Br5KDEg3LxqD-ozo7VaNA/exec';
 
-// Fungsi mendapatkan URL aktif (override admin > default)
 function getSheetUrl() {
-    const custom = localStorage.getItem('sijab_sheet_url');
-    return custom && custom.trim() ? custom.trim() : SHEET_URL_DEFAULT;
+    return SHEET_URL_DEFAULT; // Selalu gunakan URL default
 }
 
 const WAKTU_MAP = {
@@ -112,19 +110,8 @@ function loadAdminData() {
           data.guru.map(g => `<option value="${g.nip}">${g.nama} (${g.nip})</option>`).join('')
         : '<option value="">⚠️ Belum ada guru di SIJAB.</option>';
 
-    // Tampilkan URL aktif (bisa default atau override)
-    const urlInput = document.getElementById('sheetUrl');
-    const customUrl = localStorage.getItem('sijab_sheet_url');
-    if (customUrl) {
-        urlInput.value = customUrl;
-        document.getElementById('urlSource').textContent = '📝 Override Custom';
-        document.getElementById('urlSource').style.color = '#e65100';
-    } else {
-        urlInput.value = SHEET_URL_DEFAULT;
-        urlInput.disabled = true;
-        document.getElementById('urlSource').textContent = '🔒 URL Terkunci (Default)';
-        document.getElementById('urlSource').style.color = '#1b5e20';
-    }
+    document.getElementById('urlSource').textContent = '🔒 URL Terkunci (Default)';
+    document.getElementById('urlSource').style.color = '#1b5e20';
 
     renderUserTable();
     renderAbsensiTable();
@@ -180,31 +167,10 @@ function renderAbsensiTable() {
         '<tr><td colspan="6" style="text-align:center;color:#999;">Belum ada data absensi</td></tr>';
 }
 
-// ============================================================
-// KONFIGURASI URL (OPSIONAL OVERRIDE)
-// ============================================================
-function unlockUrl() {
-    document.getElementById('sheetUrl').disabled = false;
-    document.getElementById('sheetUrl').value = '';
-    document.getElementById('sheetUrl').placeholder = 'Tempel URL Apps Script baru di sini...';
-    document.getElementById('urlSource').textContent = '✏️ Mode Override (ketik URL baru)';
-    document.getElementById('urlSource').style.color = '#e65100';
-}
-
-function saveConfig() {
-    const url = document.getElementById('sheetUrl').value.trim();
-    if (!url) return alert('URL kosong!');
-    if (!url.includes('/exec')) return alert('❌ URL harus berakhiran /exec');
-    localStorage.setItem('sijab_sheet_url', url);
-    document.getElementById('configStatus').textContent = '✅ URL override berhasil disimpan!';
-    loadAdminData();
-}
-
-function resetToDefault() {
-    if (!confirm('Kembalikan ke URL default?')) return;
-    localStorage.removeItem('sijab_sheet_url');
-    document.getElementById('configStatus').textContent = '✅ URL dikembalikan ke default.';
-    loadAdminData();
+function showAllAbsensi() {
+    const rows = getAbsensi();
+    if (rows.length === 0) return alert('Belum ada data absensi.');
+    alert(`Total ${rows.length} record absensi tersimpan di perangkat ini.`);
 }
 
 async function testConnection() {
@@ -222,11 +188,11 @@ async function testConnection() {
             status.textContent = '✅ Koneksi BERHASIL! Spreadsheet aktif.';
             status.style.color = '#28a745';
         } else {
-            status.textContent = '⚠️ Terhubung tapi respons tidak standar: ' + JSON.stringify(result);
+            status.textContent = '⚠️ Terhubung tapi respons tidak standar.';
             status.style.color = '#e65100';
         }
     } catch (e) {
-        status.textContent = '❌ Gagal: ' + e.message + '. Pastikan Apps Script sudah di-deploy sebagai "Anyone".';
+        status.textContent = '❌ Gagal: ' + e.message;
         status.style.color = '#c62828';
     }
 }
@@ -522,7 +488,7 @@ async function kirimAbsensi() {
         setAbsensi(rows);
     }
 
-    // Kirim ke Google Sheets (OTOMATIS, TANPA PERLU INPUT URL)
+    // Kirim ke Google Sheets (OTOMATIS)
     try {
         const res = await fetch(sheetUrl, {
             method: 'POST',
@@ -551,6 +517,14 @@ async function kirimAbsensi() {
 window.addEventListener('load', () => {
     const data = getSijabData();
     console.log('📊 Data SIJAB terbaca:', data.guru.length, 'guru,', data.jadwal.length, 'jadwal');
-    console.log('🔗 URL Sheets aktif:', getSheetUrl());
+    console.log('🔗 URL Sheets:', getSheetUrl());
     route();
+});
+
+// Monitor input keterangan
+document.addEventListener('DOMContentLoaded', function() {
+    const ketInput = document.getElementById('ketInput');
+    if (ketInput) {
+        ketInput.addEventListener('input', checkCanSubmit);
+    }
 });
