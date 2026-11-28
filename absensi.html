@@ -46,11 +46,25 @@
                 </table>
             </div>
 
+            <!-- KONFIGURASI GOOGLE SHEETS OTOMATIS -->
             <div class="card">
                 <h4>🔗 Konfigurasi Google Sheets</h4>
-                <p class="hint">Tempel URL Apps Script Web App (berakhiran <code>/exec</code>).</p>
-                <input type="text" id="sheetUrl" placeholder="https://script.google.com/macros/s/.../exec">
-                <button onclick="saveConfig()" class="btn-primary" style="margin-top:10px; width:100%;">💾 Simpan URL</button>
+                <p class="hint">✅ URL sudah <strong>terkunci otomatis</strong> di semua HP. Tidak perlu input manual lagi.</p>
+                
+                <div class="url-status">
+                    <span id="urlSource">🔒 URL Terkunci (Default)</span>
+                </div>
+                
+                <input type="text" id="sheetUrl" disabled>
+                
+                <div class="config-actions">
+                    <button onclick="testConnection()" class="btn-primary btn-sm">🧪 Tes Koneksi</button>
+                    <button onclick="unlockUrl()" class="btn-outline btn-sm">🔓 Override URL</button>
+                    <button onclick="saveConfig()" class="btn-success btn-sm">💾 Simpan Override</button>
+                    <button onclick="resetToDefault()" class="btn-danger btn-sm">↩️ Reset Default</button>
+                </div>
+                
+                <p id="testStatus" class="success"></p>
                 <p id="configStatus" class="success"></p>
             </div>
 
@@ -166,7 +180,7 @@
         </nav>
     </div>
 
-    <!-- HALAMAN KAMERA ABSEN (BARU) -->
+    <!-- HALAMAN KAMERA ABSEN -->
     <div id="kameraPage" class="page">
         <header class="kamera-header">
             <button onclick="kembaliKeBeranda()" class="btn-back">← Kembali</button>
@@ -174,7 +188,6 @@
         </header>
         
         <div class="kamera-container">
-            <!-- AREA KAMERA / PREVIEW FOTO -->
             <div class="kamera-box" id="kameraBox" onclick="triggerKamera()">
                 <img id="fotoPreview" class="foto-preview" style="display:none;">
                 <div id="kameraPlaceholder" class="kamera-placeholder">
@@ -186,21 +199,17 @@
                 </div>
             </div>
 
-            <!-- INPUT FILE KAMERA (HIDDEN) -->
             <input type="file" id="fotoInput" accept="image/*" capture="user" onchange="handleFotoTaken(event)" style="display:none;">
 
-            <!-- KETERANGAN -->
             <div class="form-group-ket">
                 <label class="label-required">* Keterangan</label>
                 <textarea id="ketInput" rows="3" placeholder="Tulis keterangan absensi..."></textarea>
             </div>
 
-            <!-- LOKASI -->
             <div class="lokasi-box" id="lokasiBox" style="display:none;">
                 <p class="lokasi-text" id="lokasiText">📍 Mengambil lokasi...</p>
             </div>
 
-            <!-- SYARAT & KETENTUAN -->
             <div class="syarat-box" id="syaratBox" style="display:none;">
                 <div class="syarat-header">
                     <div class="syarat-icon">✓</div>
@@ -213,7 +222,6 @@
                 </ul>
             </div>
 
-            <!-- TOMBOL KIRIM -->
             <button id="btnKirim" class="btn-kirim" disabled onclick="kirimAbsensi()">Kirim</button>
         </div>
     </div>
