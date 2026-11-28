@@ -1,15 +1,9 @@
 // ============================================================
-// KONFIGURASI GLOBAL - URL SPREADSHEET SUDAH DI-HARDCODE
+// SIJAB ABSENSI - Versi Sync (Data lewat Google Sheets)
 // ============================================================
 const ADMIN_USER = 'admin';
 const ADMIN_PASS = 'admin123';
-
-// URL Apps Script Web App (OTOMATIS - TIDAK PERLU INPUT MANUAL)
-const SHEET_URL_DEFAULT = 'https://script.google.com/macros/s/AKfycby7a3bXA2LhVoJzecRgQc3_qfWVk-EWRLl5hrfvMjtnM8tF1Br5KDEg3LxqD-ozo7VaNA/exec';
-
-function getSheetUrl() {
-    return SHEET_URL_DEFAULT; // Selalu gunakan URL default
-}
+const SHEET_URL  = 'https://script.google.com/macros/s/AKfycby7a3bXA2LhVoJzecRgQc3_qfWVk-EWRLl5hrfvMjtnM8tF1Br5KDEg3LxqD-ozo7VaNA/exec';
 
 const WAKTU_MAP = {
     '1': { mulai: '7:30', selesai: '8:10' },
@@ -25,11 +19,72 @@ const WAKTU_MAP = {
 let currentFoto = '';
 let currentLokasi = '';
 let selectedJadwal = null;
+let SYNC_CACHE = { absensi: [], akun: [], sijab: null, lastSync: 0 };
 
 // ============================================================
-// BACA DATA SIJAB
+// NETWORK - POST (avoid CORS preflight)
+// ============================================================
+async function apiPost(action, data) {
+    const payload = Object.assign({ action: action }, data);
+    try {
+        const res = await fetch(SHEET_URL, {
+            method: 'POST',
+            headers: { 'Content-Type': 'text/plain;charset=utf-8' }, // PENTING: hindari preflight
+            body: JSON.stringify(payload),
+            redirect: 'follow'
+        });
+        return await res.json();
+    } catch (e) {
+        console.error('API POST error:', e);
+        return { ok: false, error: e.message };
+    }
+}
+
+async function apiGet(action) {
+    try {
+        const res = await fetch(SHEET_URL + '?action=' + action, { redirect: 'follow' });
+        return await res.json();
+    } catch (e) {
+        console.error('API GET error:', e);
+        return { ok: false, error: e.message };
+    }
+}
+
+// ============================================================
+// SYNC - Ambil data dari Sheets
+// ============================================================
+async function syncFromSheets() {
+    const status = document.getElementById('syncStatus');
+    if (status) { status.textContent = '⏳ Sync dari server...'; status.style.color = '#555'; }
+    
+    const [absRes, akunRes, sijabRes] = await Promise.all([
+        apiGet('getAbsensi'), apiGet('getAkun'), apiGet('getSijab')
+    ]);
+    
+    if (absRes.ok)  SYNC_CACHE.absensi = absRes.data || [];
+    if (akunRes.ok) SYNC_CACHE.akun    = akunRes.data || [];
+    if (sijabRes.ok && sijabRes.data) {
+        SYNC_CACHE.sijab = sijabRes.data;
+        // Simpan ke localStorage agar SIJAB lokal juga ter-update
+        Object.keys(sijabRes.data).forEach(k => {
+            localStorage.setItem(k, JSON.stringify(sijabRes.data[k]));
+        });
+    }
+    SYNC_CACHE.lastSync = Date.now();
+    
+    if (status) {
+        status.textContent = `✅ Sync berhasil! (${SYNC_CACHE.absensi.length} absensi, ${SYNC_CACHE.akun.length} akun)`;
+        status.style.color = '#28a745';
+    }
+    return true;
+}
+
+// ============================================================
+// DATA ACCESS - Prioritas dari Sheets cache, fallback localStorage
 // ============================================================
 function getSijabData() {
+    // Jika sudah sync, pakai data dari Sheets
+    if (SYNC_CACHE.sijab) return SYNC_CACHE.sijab;
     try {
         return {
             guru:   JSON.parse(localStorage.getItem('guru')   || '[]'),
@@ -38,19 +93,24 @@ function getSijabData() {
             ruang:  JSON.parse(localStorage.getItem('ruang')  || '[]'),
             jadwal: JSON.parse(localStorage.getItem('jadwal') || '[]')
         };
-    } catch (e) {
-        console.error('Gagal baca SIJAB:', e);
-        return { guru:[], kelas:[], mapel:[], ruang:[], jadwal:[] };
-    }
+    } catch (e) { return { guru:[], kelas:[], mapel:[], ruang:[], jadwal:[] }; }
 }
 
-function getAbsensi() { return JSON.parse(localStorage.getItem('sijab_absensi') || '[]'); }
-function setAbsensi(d) { localStorage.setItem('sijab_absensi', JSON.stringify(d)); }
-function getUsers() { return JSON.parse(localStorage.getItem('sijab_users') || '[]'); }
-function setUsers(d) { localStorage.setItem('sijab_users', JSON.stringify(d)); }
+function getAbsensi() {
+    if (SYNC_CACHE.absensi.length > 0) return SYNC_CACHE.absensi;
+    return JSON.parse(localStorage.getItem('sijab_absensi') || '[]');
+}
+
+function getUsers() {
+    if (SYNC_CACHE.akun.length > 0) return SYNC_CACHE.akun;
+    return JSON.parse(localStorage.getItem('sijab_users') || '[]');
+}
+
+function setUsersLocal(d) { localStorage.setItem('sijab_users', JSON.stringify(d)); }
+function setAbsensiLocal(d) { localStorage.setItem('sijab_absensi', JSON.stringify(d)); }
 
 // ============================================================
-// UTILITAS TANGGAL
+// UTILITAS
 // ============================================================
 function getTodayName() {
     return ['Ahad','Senin','Selasa','Rabu','Kamis','Jumat','Sabtu'][new Date().getDay()];
@@ -72,17 +132,22 @@ function logout() { sessionStorage.removeItem('sijab_session'); location.reload(
 // ============================================================
 // LOGIN & ROUTING
 // ============================================================
-function handleLogin() {
+async function handleLogin() {
     const u = document.getElementById('loginUser').value.trim();
     const p = document.getElementById('loginPass').value.trim();
     const err = document.getElementById('loginError');
-    err.textContent = '';
+    err.textContent = '⏳ Memeriksa...';
+
+    // Sync dulu agar akun terbaru muncul
+    await syncFromSheets();
 
     if (u === ADMIN_USER && p === ADMIN_PASS) {
+        err.textContent = '';
         setSession({ role: 'admin' }); route(); return;
     }
     const user = getUsers().find(x => x.username === u && x.password === p);
     if (user) {
+        err.textContent = '';
         setSession({ role: 'guru', nip: user.nip, nama: user.namaGuru, username: user.username });
         route(); return;
     }
@@ -102,7 +167,7 @@ function route() {
 // ============================================================
 // ADMIN
 // ============================================================
-function loadAdminData() {
+async function loadAdminData() {
     const data = getSijabData();
     const sel = document.getElementById('newNipSelect');
     sel.innerHTML = data.guru.length
@@ -110,38 +175,49 @@ function loadAdminData() {
           data.guru.map(g => `<option value="${g.nip}">${g.nama} (${g.nip})</option>`).join('')
         : '<option value="">⚠️ Belum ada guru di SIJAB.</option>';
 
-    document.getElementById('urlSource').textContent = '🔒 URL Terkunci (Default)';
+    document.getElementById('urlSource').textContent = '🔗 URL Terkunci (Default)';
     document.getElementById('urlSource').style.color = '#1b5e20';
-
     renderUserTable();
     renderAbsensiTable();
 }
 
-function addUser() {
+async function addUser() {
     const nip = document.getElementById('newNipSelect').value;
     const username = document.getElementById('newUser').value.trim();
     const password = document.getElementById('newPass').value.trim();
     if (!nip || !username || !password) return alert('Lengkapi semua field!');
 
-    const users = getUsers();
-    if (users.find(u => u.username === username)) return alert('Username sudah dipakai!');
-
     const g = getSijabData().guru.find(x => x.nip === nip);
     if (!g) return alert('Guru tidak ditemukan di SIJAB!');
 
-    users.push({ username, password, nip, namaGuru: g.nama });
-    setUsers(users);
-    document.getElementById('newUser').value = '';
-    document.getElementById('newPass').value = '';
-    document.getElementById('newNipSelect').value = '';
-    renderUserTable();
-    alert('✅ Akun guru berhasil dibuat!');
+    const btn = event.target;
+    btn.disabled = true; btn.textContent = '⏳ Menyimpan...';
+
+    const result = await apiPost('appendAkun', { username, password, nip, namaGuru: g.nama });
+    
+    if (result.ok) {
+        // Update cache lokal
+        SYNC_CACHE.akun.push({ username, password, nip, namaGuru: g.nama });
+        setUsersLocal(SYNC_CACHE.akun);
+        renderUserTable();
+        alert('✅ Akun guru berhasil dibuat & tersimpan di server!');
+    } else {
+        alert('❌ Gagal: ' + (result.error || 'Unknown'));
+    }
+    btn.disabled = false; btn.textContent = '+ Tambah Akun Guru';
 }
 
-function deleteUser(username) {
+async function deleteUser(username) {
     if (!confirm('Hapus akun ' + username + '?')) return;
-    setUsers(getUsers().filter(u => u.username !== username));
-    renderUserTable();
+    const result = await apiPost('deleteAkun', { username });
+    if (result.ok) {
+        SYNC_CACHE.akun = SYNC_CACHE.akun.filter(u => u.username !== username);
+        setUsersLocal(SYNC_CACHE.akun);
+        renderUserTable();
+        alert('✅ Akun dihapus dari server.');
+    } else {
+        alert('❌ Gagal: ' + (result.error || 'Unknown'));
+    }
 }
 
 function renderUserTable() {
@@ -158,43 +234,61 @@ function renderUserTable() {
 
 function renderAbsensiTable() {
     const rows = getAbsensi().slice().reverse();
-    document.getElementById('absensiCount').textContent = `(${rows.length} record)`;
+    document.getElementById('absensiCount').textContent = `(${rows.length} record dari server)`;
     document.querySelector('#absensiTable tbody').innerHTML = rows.map(r => `
         <tr>
             <td>${r.tanggal}</td><td>${r.nama}</td><td>${r.nip}</td>
             <td>${r.kelas}</td><td>${r.jam}</td><td>${r.keterangan}</td>
         </tr>`).join('') ||
-        '<tr><td colspan="6" style="text-align:center;color:#999;">Belum ada data absensi</td></tr>';
-}
-
-function showAllAbsensi() {
-    const rows = getAbsensi();
-    if (rows.length === 0) return alert('Belum ada data absensi.');
-    alert(`Total ${rows.length} record absensi tersimpan di perangkat ini.`);
+        '<tr><td colspan="6" style="text-align:center;color:#999;">Belum ada data absensi di server</td></tr>';
 }
 
 async function testConnection() {
     const status = document.getElementById('testStatus');
     status.textContent = '⏳ Menguji koneksi...';
     status.style.color = '#555';
-    
-    try {
-        const res = await fetch(getSheetUrl(), {
-            method: 'POST',
-            body: JSON.stringify({ action: 'ping' })
-        });
-        const result = await res.json();
-        if (result.ok || result.status === 'success') {
-            status.textContent = '✅ Koneksi BERHASIL! Spreadsheet aktif.';
-            status.style.color = '#28a745';
-        } else {
-            status.textContent = '⚠️ Terhubung tapi respons tidak standar.';
-            status.style.color = '#e65100';
-        }
-    } catch (e) {
-        status.textContent = '❌ Gagal: ' + e.message;
+    const result = await apiPost('ping', {});
+    if (result.ok) {
+        status.textContent = '✅ Koneksi BERHASIL! Spreadsheet aktif.';
+        status.style.color = '#28a745';
+    } else {
+        status.textContent = '❌ Gagal: ' + (result.error || 'Unknown');
         status.style.color = '#c62828';
     }
+}
+
+async function manualSync() {
+    await syncFromSheets();
+    loadAdminData();
+    alert('✅ Data terbaru sudah di-sync dari server!');
+}
+
+// Upload data SIJAB dari admin ke Sheets (untuk sinkron ke HP guru)
+async function uploadSijabToSheets() {
+    const btn = event.target;
+    btn.disabled = true; btn.textContent = '⏳ Mengupload...';
+    
+    const sijab = {
+        guru:   JSON.parse(localStorage.getItem('guru')   || '[]'),
+        kelas:  JSON.parse(localStorage.getItem('kelas')  || '[]'),
+        mapel:  JSON.parse(localStorage.getItem('mapel')  || '[]'),
+        ruang:  JSON.parse(localStorage.getItem('ruang')  || '[]'),
+        jadwal: JSON.parse(localStorage.getItem('jadwal') || '[]')
+    };
+    
+    if (sijab.guru.length === 0 && sijab.jadwal.length === 0) {
+        alert('⚠️ Data SIJAB kosong! Buka SIJAB utama dulu dan input data.');
+        btn.disabled = false; btn.textContent = '📤 Upload Data SIJAB ke Server';
+        return;
+    }
+    
+    const result = await apiPost('saveSijab', sijab);
+    if (result.ok) {
+        alert(`✅ Data SIJAB terupload ke server!\n${sijab.guru.length} guru, ${sijab.jadwal.length} jadwal.`);
+    } else {
+        alert('❌ Gagal: ' + (result.error || 'Unknown'));
+    }
+    btn.disabled = false; btn.textContent = '📤 Upload Data SIJAB ke Server';
 }
 
 // ============================================================
@@ -212,8 +306,8 @@ function downloadCSV(filename, rows) {
 }
 function exportCSV1() {
     const rows = getAbsensi();
-    const data = [['Tanggal','Nama Guru','NIP','Kelas','Jam Ke-','Keterangan','Foto']];
-    rows.forEach(r => data.push([r.tanggal, r.nama, r.nip, r.kelas, r.jam, r.keterangan, r.foto ? 'ADA' : '']));
+    const data = [['Tanggal','Nama Guru','NIP','Kelas','Jam Ke-','Keterangan','Foto','Waktu Masuk','Waktu Keluar','Lokasi']];
+    rows.forEach(r => data.push([r.tanggal, r.nama, r.nip, r.kelas, r.jam, r.keterangan, r.foto ? 'ADA' : '', r.waktuAbsensi, r.waktuKeluar || '', r.lokasi]));
     downloadCSV('DATA1_Absensi.csv', data);
 }
 function exportCSV2() {
@@ -221,7 +315,7 @@ function exportCSV2() {
     const map = {};
     rows.forEach(r => {
         if (!map[r.nip]) map[r.nip] = { nama: r.nama, total: 0, hadir: 0 };
-        map[r.nip].total += 1;
+        map[r.nip].total += (r.totalJam || 1);
         map[r.nip].hadir += 1;
     });
     const data = [['Nama','Total Jam','Tidak Hadir','Hadir']];
@@ -230,7 +324,7 @@ function exportCSV2() {
 }
 
 // ============================================================
-// GURU - BERANDA
+// GURU
 // ============================================================
 function showGuruTab(tabId, el) {
     document.querySelectorAll('.guru-tab').forEach(t => t.classList.remove('active'));
@@ -243,7 +337,7 @@ function showGuruTab(tabId, el) {
 
 function slotHariIni(nip) {
     const sj = getSijabData();
-    return sj.jadwal.filter(j => j.guru === nip && j.hari === getTodayName()).sort((a,b) => a.jam - b.jam);
+    return sj.jadwal.filter(j => j.guru === nip && j.hari === getTodayName()).sort((a,b) => parseInt(a.jam) - parseInt(b.jam));
 }
 
 function loadGuruData() {
@@ -263,6 +357,7 @@ function loadGuruData() {
         status.className = 'no-jadwal';
         btn.disabled = true;
         btn.className = 'btn-absen';
+        btn.textContent = 'Mulai Absen';
     } else {
         const waktu = WAKTU_MAP[String(slots[0].jam)];
         const keluar = WAKTU_MAP[String(slots[slots.length-1].jam)];
@@ -274,7 +369,7 @@ function loadGuruData() {
             list.innerHTML += `<div class="schedule-item"><span>Jam ${j.jam} (${WAKTU_MAP[String(j.jam)].mulai}-${WAKTU_MAP[String(j.jam)].selesai})</span><span>${m ? m.nama : j.mapel} • ${j.kelas}</span></div>`;
         });
 
-        const sudah = getAbsensi().find(r => r.nip === s.nip && r.tanggal === getTodayISO());
+        const sudah = getAbsensi().find(r => String(r.nip) === String(s.nip) && r.tanggal === getTodayISO());
         if (sudah && sudah.waktuKeluar) {
             btn.disabled = true;
             btn.textContent = '✅ Sudah Absen Penuh';
@@ -294,15 +389,12 @@ function loadGuruData() {
 
 function renderRiwayatHariIni() {
     const s = getSession();
-    const rows = getAbsensi().filter(r => r.nip === s.nip && r.tanggal === getTodayISO());
+    const rows = getAbsensi().filter(r => String(r.nip) === String(s.nip) && r.tanggal === getTodayISO());
     document.getElementById('riwayatHariIni').innerHTML = rows.length ? rows.map(riwCard).join('')
         : `<div class="empty-state">
             <svg width="120" height="100" viewBox="0 0 120 100">
                 <rect x="20" y="40" width="80" height="50" rx="5" fill="#e0e0e0"/>
                 <rect x="30" y="30" width="60" height="20" rx="3" fill="#f5f5f5" stroke="#bdbdbd" stroke-width="1"/>
-                <line x1="40" y1="50" x2="80" y2="50" stroke="#bdbdbd" stroke-width="2"/>
-                <line x1="40" y1="60" x2="70" y2="60" stroke="#bdbdbd" stroke-width="2"/>
-                <line x1="40" y1="70" x2="75" y2="70" stroke="#bdbdbd" stroke-width="2"/>
                 <circle cx="90" cy="25" r="12" fill="#e0e0e0"/>
                 <circle cx="85" cy="25" r="2" fill="#9e9e9e"/>
                 <circle cx="90" cy="25" r="2" fill="#9e9e9e"/>
@@ -315,15 +407,14 @@ function renderRiwayatHariIni() {
 function riwCard(r) {
     return `<div class="riw-card">
         <div class="top"><span>${r.kelas}</span><span>Jam ${r.jam}</span></div>
-        <div class="row">Masuk: ${r.waktuAbsensi} ${r.waktuKeluar ? '| Pulang: ' + r.waktuKeluar : '| (belum pulang)'}</div>
+        <div class="row">Masuk: ${r.waktuAbsensi} ${r.waktuKeluar ? '| Pulang: ' + r.waktuKeluar : ''}</div>
         <div class="row">Keterangan: ${r.keterangan}</div>
-        ${r.foto ? `<img src="${r.foto}" style="max-height:120px;margin-top:8px;border-radius:8px;">` : ''}
     </div>`;
 }
 
 function renderRiwayatSemua() {
     const s = getSession();
-    const rows = getAbsensi().filter(r => r.nip === s.nip).reverse();
+    const rows = getAbsensi().filter(r => String(r.nip) === String(s.nip)).reverse();
     document.getElementById('riwayatSemua').innerHTML = rows.length ? rows.map(riwCard).join('')
         : `<div class="empty-state"><p>📭 Belum ada riwayat</p></div>`;
 }
@@ -335,7 +426,14 @@ function renderProfil() {
         <p><strong>Nama:</strong> ${s.nama}</p>
         <p><strong>NIP:</strong> ${s.nip}</p>
         <p><strong>Username:</strong> ${s.username}</p>
-        <p><strong>Bidang Studi:</strong> ${g ? g.mapel.join(', ') : '-'}</p>`;
+        <p><strong>Bidang Studi:</strong> ${g ? g.mapel.join(', ') : '-'}</p>
+        <p style="margin-top:10px;"><button class="btn btn-outline btn-sm" onclick="manualSyncGuru()">🔄 Sync Data Terbaru</button></p>`;
+}
+
+async function manualSyncGuru() {
+    await syncFromSheets();
+    loadGuruData();
+    alert('✅ Data terbaru sudah di-sync!');
 }
 
 // ============================================================
@@ -346,7 +444,7 @@ function mulaiAbsen() {
     const slots = slotHariIni(s.nip);
     if (slots.length === 0) return alert('Tidak ada jadwal hari ini.');
 
-    const sudah = getAbsensi().find(r => r.nip === s.nip && r.tanggal === getTodayISO());
+    const sudah = getAbsensi().find(r => String(r.nip) === String(s.nip) && r.tanggal === getTodayISO());
     if (sudah && sudah.waktuKeluar) return alert('Absensi hari ini sudah lengkap.');
 
     selectedJadwal = slots[0];
@@ -369,14 +467,11 @@ function mulaiAbsen() {
     setTimeout(() => { triggerKamera(); }, 300);
 }
 
-function triggerKamera() {
-    document.getElementById('fotoInput').click();
-}
+function triggerKamera() { document.getElementById('fotoInput').click(); }
 
 function handleFotoTaken(event) {
     const file = event.target.files[0];
     if (!file) return;
-
     const reader = new FileReader();
     reader.onload = function(e) {
         currentFoto = e.target.result;
@@ -393,24 +488,20 @@ function handleFotoTaken(event) {
 function ambilLokasi() {
     const lokasiBox = document.getElementById('lokasiBox');
     const lokasiText = document.getElementById('lokasiText');
-    
     lokasiBox.style.display = 'block';
     lokasiText.textContent = '📍 Mengambil lokasi...';
-
     if (!navigator.geolocation) {
         lokasiText.textContent = '📍 GPS tidak didukung';
         currentLokasi = 'Lokasi tidak tersedia';
-        checkCanSubmit();
-        return;
+        checkCanSubmit(); return;
     }
-
     navigator.geolocation.getCurrentPosition(
         pos => {
             currentLokasi = `${pos.coords.latitude.toFixed(5)}, ${pos.coords.longitude.toFixed(5)}`;
             lokasiText.textContent = `📍 ${currentLokasi}`;
             checkCanSubmit();
         },
-        err => {
+        () => {
             lokasiText.textContent = '📍 Izin lokasi ditolak';
             currentLokasi = 'Lokasi tidak tersedia';
             checkCanSubmit();
@@ -422,13 +513,10 @@ function ambilLokasi() {
 function checkCanSubmit() {
     const ket = document.getElementById('ketInput').value.trim();
     const btn = document.getElementById('btnKirim');
-    
     if (currentFoto && ket) {
-        btn.disabled = false;
-        btn.className = 'btn-kirim enabled';
+        btn.disabled = false; btn.className = 'btn-kirim enabled';
     } else {
-        btn.disabled = true;
-        btn.className = 'btn-kirim';
+        btn.disabled = true; btn.className = 'btn-kirim';
     }
 }
 
@@ -440,73 +528,51 @@ function kembaliKeBeranda() {
 async function kirimAbsensi() {
     const s = getSession();
     const ket = document.getElementById('ketInput').value.trim();
-    
     if (!currentFoto) return alert('Foto wajib diambil!');
     if (!ket) return alert('Keterangan wajib diisi!');
     if (!selectedJadwal) return alert('Jadwal tidak ditemukan!');
 
     const btn = document.getElementById('btnKirim');
-    btn.disabled = true;
-    btn.textContent = '⏳ Mengirim...';
+    btn.disabled = true; btn.textContent = '⏳ Mengirim ke server...';
 
-    const rows = getAbsensi();
-    const sudah = rows.find(r => r.nip === s.nip && r.tanggal === getTodayISO());
     const now = new Date();
     const waktu = `${now.getHours().toString().padStart(2,'0')}:${now.getMinutes().toString().padStart(2,'0')}`;
-    const sheetUrl = getSheetUrl();
+    const slots = slotHariIni(s.nip);
+    const sudah = getAbsensi().find(r => String(r.nip) === String(s.nip) && r.tanggal === getTodayISO());
 
-    let payload;
+    let result;
     if (sudah) {
-        sudah.waktuKeluar = waktu;
-        sudah.keterangan = ket;
-        sudah.foto = currentFoto;
-        sudah.lokasi = currentLokasi;
-        setAbsensi(rows);
-        payload = sudah;
-    } else {
-        const slots = slotHariIni(s.nip);
-        payload = {
-            id: Date.now(),
-            nip: s.nip,
-            nama: s.nama,
-            tanggal: getTodayISO(),
-            hari: getTodayName(),
-            kelas: selectedJadwal.kelas,
-            jam: selectedJadwal.jam,
-            mapel: selectedJadwal.mapel,
-            jadwalMasuk: WAKTU_MAP[String(slots[0].jam)].mulai,
-            jadwalKeluar: WAKTU_MAP[String(slots[slots.length-1].jam)].selesai,
-            totalJam: slots.length,
-            waktuAbsensi: waktu,
-            waktuKeluar: null,
-            foto: currentFoto,
-            keterangan: ket,
-            lokasi: currentLokasi,
-            synced: false
-        };
-        rows.push(payload);
-        setAbsensi(rows);
-    }
-
-    // Kirim ke Google Sheets (OTOMATIS)
-    try {
-        const res = await fetch(sheetUrl, {
-            method: 'POST',
-            body: JSON.stringify(payload)
-        });
-        const result = await res.json();
-        if (result.status === 'success' || result.ok) {
-            payload.synced = true;
-            setAbsensi(rows);
-            alert('✅ Absensi tersimpan & OTOMATIS terkirim ke Google Sheets!');
+        // Absen pulang
+        result = await apiPost('updateAbsensi', { id: sudah.id, waktuKeluar: waktu });
+        if (result.ok) {
+            sudah.waktuKeluar = waktu;
+            setAbsensiLocal(getAbsensi());
+            alert('✅ Absen pulang tersimpan di server!');
         } else {
-            alert('⚠️ Tersimpan lokal, tapi gagal kirim ke Sheets: ' + (result.message || 'Unknown error'));
+            alert('❌ Gagal: ' + (result.error || 'Unknown'));
         }
-    } catch (e) {
-        console.error('Error kirim ke Sheets:', e);
-        alert('⚠️ Tersimpan lokal. Internet bermasalah, data akan dikirim saat online.');
+    } else {
+        // Absen masuk
+        const payload = {
+            id: Date.now(),
+            nip: s.nip, nama: s.nama,
+            tanggal: getTodayISO(), hari: getTodayName(),
+            kelas: selectedJadwal.kelas, jam: selectedJadwal.jam, mapel: selectedJadwal.mapel,
+            totalJam: slots.length,
+            waktuAbsensi: waktu, waktuKeluar: null,
+            foto: currentFoto, keterangan: ket, lokasi: currentLokasi
+        };
+        result = await apiPost('appendAbsensi', payload);
+        if (result.ok) {
+            SYNC_CACHE.absensi.push(payload);
+            setAbsensiLocal(SYNC_CACHE.absensi);
+            alert('✅ Absensi masuk tersimpan & terkirim ke Google Sheets!');
+        } else {
+            alert('❌ Gagal: ' + (result.error || 'Unknown'));
+        }
     }
 
+    btn.disabled = false; btn.textContent = 'Kirim';
     kembaliKeBeranda();
     loadGuruData();
 }
@@ -514,17 +580,8 @@ async function kirimAbsensi() {
 // ============================================================
 // INIT
 // ============================================================
-window.addEventListener('load', () => {
-    const data = getSijabData();
-    console.log('📊 Data SIJAB terbaca:', data.guru.length, 'guru,', data.jadwal.length, 'jadwal');
-    console.log('🔗 URL Sheets:', getSheetUrl());
+window.addEventListener('load', async () => {
+    // Sync otomatis saat aplikasi dibuka (semua perangkat dapat data terbaru)
+    await syncFromSheets();
     route();
-});
-
-// Monitor input keterangan
-document.addEventListener('DOMContentLoaded', function() {
-    const ketInput = document.getElementById('ketInput');
-    if (ketInput) {
-        ketInput.addEventListener('input', checkCanSubmit);
-    }
 });
