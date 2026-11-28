@@ -46,6 +46,7 @@
                 </table>
             </div>
 
+            <!-- ===== CARD STATUS KONEKSI (DENGAN TOMBOL BARU) ===== -->
             <div class="card">
                 <h4>🔗 Status Koneksi Google Sheets</h4>
                 <div class="url-status">
@@ -53,10 +54,15 @@
                 </div>
                 <div class="config-actions">
                     <button onclick="testConnection()" class="btn-primary btn-sm">🧪 Tes Koneksi</button>
-                    <button onclick="showAllAbsensi()" class="btn-success btn-sm">📊 Lihat Semua Data</button>
+                    <button onclick="manualSync()" class="btn-outline btn-sm">🔄 Sync Data</button>
+                </div>
+                <div class="config-actions" style="margin-top:8px;">
+                    <button onclick="uploadSijabToSheets()" class="btn-success btn-sm">📤 Upload Data SIJAB ke Server</button>
                 </div>
                 <p id="testStatus" class="success"></p>
+                <p id="syncStatus" class="success"></p>
             </div>
+            <!-- ===== AKHIR CARD STATUS KONEKSI ===== -->
 
             <div class="card">
                 <h4>📊 Rekap Absensi</h4>
