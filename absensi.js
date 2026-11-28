@@ -1,8 +1,17 @@
 // ============================================================
-// KONFIGURASI
+// KONFIGURASI GLOBAL (HARDCODE - OTOMATIS DI SEMUA HP)
 // ============================================================
 const ADMIN_USER = 'admin';
 const ADMIN_PASS = 'admin123';
+
+// URL Apps Script Web App (sudah di-hardcode, tidak perlu input manual lagi)
+const SHEET_URL_DEFAULT = 'https://script.google.com/macros/s/AKfycby7a3bXA2LhVoJzecRgQc3_qfWVk-EWRLl5hrfvMjtnM8tF1Br5KDEg3LxqD-ozo7VaNA/exec';
+
+// Fungsi mendapatkan URL aktif (override admin > default)
+function getSheetUrl() {
+    const custom = localStorage.getItem('sijab_sheet_url');
+    return custom && custom.trim() ? custom.trim() : SHEET_URL_DEFAULT;
+}
 
 const WAKTU_MAP = {
     '1': { mulai: '7:30', selesai: '8:10' },
@@ -103,7 +112,20 @@ function loadAdminData() {
           data.guru.map(g => `<option value="${g.nip}">${g.nama} (${g.nip})</option>`).join('')
         : '<option value="">⚠️ Belum ada guru di SIJAB.</option>';
 
-    document.getElementById('sheetUrl').value = localStorage.getItem('sijab_sheet_url') || '';
+    // Tampilkan URL aktif (bisa default atau override)
+    const urlInput = document.getElementById('sheetUrl');
+    const customUrl = localStorage.getItem('sijab_sheet_url');
+    if (customUrl) {
+        urlInput.value = customUrl;
+        document.getElementById('urlSource').textContent = '📝 Override Custom';
+        document.getElementById('urlSource').style.color = '#e65100';
+    } else {
+        urlInput.value = SHEET_URL_DEFAULT;
+        urlInput.disabled = true;
+        document.getElementById('urlSource').textContent = '🔒 URL Terkunci (Default)';
+        document.getElementById('urlSource').style.color = '#1b5e20';
+    }
+
     renderUserTable();
     renderAbsensiTable();
 }
@@ -158,11 +180,55 @@ function renderAbsensiTable() {
         '<tr><td colspan="6" style="text-align:center;color:#999;">Belum ada data absensi</td></tr>';
 }
 
+// ============================================================
+// KONFIGURASI URL (OPSIONAL OVERRIDE)
+// ============================================================
+function unlockUrl() {
+    document.getElementById('sheetUrl').disabled = false;
+    document.getElementById('sheetUrl').value = '';
+    document.getElementById('sheetUrl').placeholder = 'Tempel URL Apps Script baru di sini...';
+    document.getElementById('urlSource').textContent = '✏️ Mode Override (ketik URL baru)';
+    document.getElementById('urlSource').style.color = '#e65100';
+}
+
 function saveConfig() {
     const url = document.getElementById('sheetUrl').value.trim();
     if (!url) return alert('URL kosong!');
+    if (!url.includes('/exec')) return alert('❌ URL harus berakhiran /exec');
     localStorage.setItem('sijab_sheet_url', url);
-    document.getElementById('configStatus').textContent = '✅ URL berhasil disimpan!';
+    document.getElementById('configStatus').textContent = '✅ URL override berhasil disimpan!';
+    loadAdminData();
+}
+
+function resetToDefault() {
+    if (!confirm('Kembalikan ke URL default?')) return;
+    localStorage.removeItem('sijab_sheet_url');
+    document.getElementById('configStatus').textContent = '✅ URL dikembalikan ke default.';
+    loadAdminData();
+}
+
+async function testConnection() {
+    const status = document.getElementById('testStatus');
+    status.textContent = '⏳ Menguji koneksi...';
+    status.style.color = '#555';
+    
+    try {
+        const res = await fetch(getSheetUrl(), {
+            method: 'POST',
+            body: JSON.stringify({ action: 'ping' })
+        });
+        const result = await res.json();
+        if (result.ok || result.status === 'success') {
+            status.textContent = '✅ Koneksi BERHASIL! Spreadsheet aktif.';
+            status.style.color = '#28a745';
+        } else {
+            status.textContent = '⚠️ Terhubung tapi respons tidak standar: ' + JSON.stringify(result);
+            status.style.color = '#e65100';
+        }
+    } catch (e) {
+        status.textContent = '❌ Gagal: ' + e.message + '. Pastikan Apps Script sudah di-deploy sebagai "Anyone".';
+        status.style.color = '#c62828';
+    }
 }
 
 // ============================================================
@@ -307,7 +373,7 @@ function renderProfil() {
 }
 
 // ============================================================
-// KAMERA ABSEN - FUNGSI BARU
+// KAMERA ABSEN
 // ============================================================
 function mulaiAbsen() {
     const s = getSession();
@@ -317,10 +383,8 @@ function mulaiAbsen() {
     const sudah = getAbsensi().find(r => r.nip === s.nip && r.tanggal === getTodayISO());
     if (sudah && sudah.waktuKeluar) return alert('Absensi hari ini sudah lengkap.');
 
-    // Simpan jadwal yang dipilih (ambil yang pertama jika belum ada)
     selectedJadwal = slots[0];
     
-    // Reset form
     currentFoto = '';
     currentLokasi = '';
     document.getElementById('fotoPreview').style.display = 'none';
@@ -331,17 +395,12 @@ function mulaiAbsen() {
     document.getElementById('btnKirim').disabled = true;
     document.getElementById('btnKirim').className = 'btn-kirim';
 
-    // Update judul
     document.getElementById('kameraTitle').textContent = sudah ? 'Absen Pulang' : 'Mulai Absen';
 
-    // Tampilkan halaman kamera
     document.getElementById('guruPage').style.display = 'none';
     document.getElementById('kameraPage').style.display = 'block';
 
-    // Auto-trigger kamera setelah 300ms
-    setTimeout(() => {
-        triggerKamera();
-    }, 300);
+    setTimeout(() => { triggerKamera(); }, 300);
 }
 
 function triggerKamera() {
@@ -358,14 +417,8 @@ function handleFotoTaken(event) {
         document.getElementById('fotoPreview').src = currentFoto;
         document.getElementById('fotoPreview').style.display = 'block';
         document.getElementById('kameraPlaceholder').style.display = 'none';
-
-        // Tampilkan syarat & ketentuan
         document.getElementById('syaratBox').style.display = 'block';
-
-        // Ambil lokasi
         ambilLokasi();
-
-        // Cek apakah bisa kirim
         checkCanSubmit();
     };
     reader.readAsDataURL(file);
@@ -388,7 +441,6 @@ function ambilLokasi() {
     navigator.geolocation.getCurrentPosition(
         pos => {
             currentLokasi = `${pos.coords.latitude.toFixed(5)}, ${pos.coords.longitude.toFixed(5)}`;
-            // Reverse geocoding sederhana (tampilkan koordinat)
             lokasiText.textContent = `📍 ${currentLokasi}`;
             checkCanSubmit();
         },
@@ -414,14 +466,6 @@ function checkCanSubmit() {
     }
 }
 
-// Monitor perubahan textarea
-document.addEventListener('DOMContentLoaded', function() {
-    const ketInput = document.getElementById('ketInput');
-    if (ketInput) {
-        ketInput.addEventListener('input', checkCanSubmit);
-    }
-});
-
 function kembaliKeBeranda() {
     document.getElementById('kameraPage').style.display = 'none';
     document.getElementById('guruPage').style.display = 'block';
@@ -435,24 +479,27 @@ async function kirimAbsensi() {
     if (!ket) return alert('Keterangan wajib diisi!');
     if (!selectedJadwal) return alert('Jadwal tidak ditemukan!');
 
+    const btn = document.getElementById('btnKirim');
+    btn.disabled = true;
+    btn.textContent = '⏳ Mengirim...';
+
     const rows = getAbsensi();
     const sudah = rows.find(r => r.nip === s.nip && r.tanggal === getTodayISO());
-
     const now = new Date();
     const waktu = `${now.getHours().toString().padStart(2,'0')}:${now.getMinutes().toString().padStart(2,'0')}`;
+    const sheetUrl = getSheetUrl();
 
+    let payload;
     if (sudah) {
-        // Absen pulang
         sudah.waktuKeluar = waktu;
         sudah.keterangan = ket;
         sudah.foto = currentFoto;
         sudah.lokasi = currentLokasi;
         setAbsensi(rows);
-        alert('✅ Absen pulang tersimpan!');
+        payload = sudah;
     } else {
-        // Absen masuk
         const slots = slotHariIni(s.nip);
-        rows.push({
+        payload = {
             id: Date.now(),
             nip: s.nip,
             nama: s.nama,
@@ -470,12 +517,30 @@ async function kirimAbsensi() {
             keterangan: ket,
             lokasi: currentLokasi,
             synced: false
-        });
+        };
+        rows.push(payload);
         setAbsensi(rows);
-        alert('✅ Absensi masuk tersimpan!');
     }
 
-    // Kembali ke beranda
+    // Kirim ke Google Sheets (OTOMATIS, TANPA PERLU INPUT URL)
+    try {
+        const res = await fetch(sheetUrl, {
+            method: 'POST',
+            body: JSON.stringify(payload)
+        });
+        const result = await res.json();
+        if (result.status === 'success' || result.ok) {
+            payload.synced = true;
+            setAbsensi(rows);
+            alert('✅ Absensi tersimpan & OTOMATIS terkirim ke Google Sheets!');
+        } else {
+            alert('⚠️ Tersimpan lokal, tapi gagal kirim ke Sheets: ' + (result.message || 'Unknown error'));
+        }
+    } catch (e) {
+        console.error('Error kirim ke Sheets:', e);
+        alert('⚠️ Tersimpan lokal. Internet bermasalah, data akan dikirim saat online.');
+    }
+
     kembaliKeBeranda();
     loadGuruData();
 }
@@ -486,5 +551,6 @@ async function kirimAbsensi() {
 window.addEventListener('load', () => {
     const data = getSijabData();
     console.log('📊 Data SIJAB terbaca:', data.guru.length, 'guru,', data.jadwal.length, 'jadwal');
+    console.log('🔗 URL Sheets aktif:', getSheetUrl());
     route();
 });
