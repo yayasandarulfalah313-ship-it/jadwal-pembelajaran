@@ -29,7 +29,7 @@ async function apiPost(action, data) {
     try {
         const res = await fetch(SHEET_URL, {
             method: 'POST',
-            headers: { 'Content-Type': 'text/plain;charset=utf-8' }, // PENTING: hindari preflight
+            headers: { 'Content-Type': 'text/plain;charset=utf-8' },
             body: JSON.stringify(payload),
             redirect: 'follow'
         });
@@ -65,7 +65,6 @@ async function syncFromSheets() {
     if (akunRes.ok) SYNC_CACHE.akun    = akunRes.data || [];
     if (sijabRes.ok && sijabRes.data) {
         SYNC_CACHE.sijab = sijabRes.data;
-        // Simpan ke localStorage agar SIJAB lokal juga ter-update
         Object.keys(sijabRes.data).forEach(k => {
             localStorage.setItem(k, JSON.stringify(sijabRes.data[k]));
         });
@@ -80,10 +79,9 @@ async function syncFromSheets() {
 }
 
 // ============================================================
-// DATA ACCESS - Prioritas dari Sheets cache, fallback localStorage
+// DATA ACCESS
 // ============================================================
 function getSijabData() {
-    // Jika sudah sync, pakai data dari Sheets
     if (SYNC_CACHE.sijab) return SYNC_CACHE.sijab;
     try {
         return {
@@ -138,7 +136,6 @@ async function handleLogin() {
     const err = document.getElementById('loginError');
     err.textContent = '⏳ Memeriksa...';
 
-    // Sync dulu agar akun terbaru muncul
     await syncFromSheets();
 
     if (u === ADMIN_USER && p === ADMIN_PASS) {
@@ -165,15 +162,20 @@ function route() {
 }
 
 // ============================================================
-// ADMIN
+// ADMIN - 3 FUNGSI YANG DIPERBAIKI
 // ============================================================
+
+// FUNGSI 1: loadAdminData (dengan deteksi data kosong)
 async function loadAdminData() {
     const data = getSijabData();
     const sel = document.getElementById('newNipSelect');
-    sel.innerHTML = data.guru.length
-        ? '<option value="">-- Pilih Guru dari SIJAB --</option>' +
-          data.guru.map(g => `<option value="${g.nip}">${g.nama} (${g.nip})</option>`).join('')
-        : '<option value="">⚠️ Belum ada guru di SIJAB.</option>';
+    
+    if (data.guru.length === 0) {
+        sel.innerHTML = '<option value="">⚠️ Data SIJAB kosong. Buka LAPTOP → klik "📤 Upload Data SIJAB ke Server", lalu di HP ini klik "🔄 Sync Data".</option>';
+    } else {
+        sel.innerHTML = '<option value="">-- Pilih Guru dari SIJAB (' + data.guru.length + ' guru) --</option>' +
+            data.guru.map(g => `<option value="${g.nip}">${g.nama} (${g.nip})</option>`).join('');
+    }
 
     document.getElementById('urlSource').textContent = '🔗 URL Terkunci (Default)';
     document.getElementById('urlSource').style.color = '#1b5e20';
@@ -196,7 +198,6 @@ async function addUser() {
     const result = await apiPost('appendAkun', { username, password, nip, namaGuru: g.nama });
     
     if (result.ok) {
-        // Update cache lokal
         SYNC_CACHE.akun.push({ username, password, nip, namaGuru: g.nama });
         setUsersLocal(SYNC_CACHE.akun);
         renderUserTable();
@@ -257,16 +258,50 @@ async function testConnection() {
     }
 }
 
+// FUNGSI 2: manualSync (dengan pesan jelas kalau data kosong)
 async function manualSync() {
+    const btn = event.target;
+    btn.disabled = true;
+    btn.textContent = '⏳ Sync...';
+    
     await syncFromSheets();
-    loadAdminData();
-    alert('✅ Data terbaru sudah di-sync dari server!');
+    
+    if (document.getElementById('adminPage').style.display === 'block') {
+        loadAdminData();
+    } else if (document.getElementById('guruPage').style.display === 'block') {
+        loadGuruData();
+    }
+    
+    btn.disabled = false;
+    btn.textContent = '🔄 Sync Data';
+    
+    const totalGuru = SYNC_CACHE.sijab ? SYNC_CACHE.sijab.guru.length : 0;
+    
+    if (totalGuru === 0) {
+        alert(
+            '⚠️ Sync berhasil, tapi data guru masih 0!\n\n' +
+            'Ini berarti data SIJAB belum di-upload ke server.\n\n' +
+            '🔧 Solusi:\n' +
+            '1. Buka LAPTOP yang punya data SIJAB\n' +
+            '2. Login admin di absensi.html\n' +
+            '3. Klik tombol "📤 Upload Data SIJAB ke Server"\n' +
+            '4. Setelah berhasil, kembali ke HP ini\n' +
+            '5. Klik "🔄 Sync Data" lagi'
+        );
+    } else {
+        alert(
+            '✅ Sync selesai!\n\n' +
+            '👨‍🏫 Guru: ' + totalGuru + '\n' +
+            '👤 Akun: ' + SYNC_CACHE.akun.length + '\n' +
+            '📝 Absensi: ' + SYNC_CACHE.absensi.length + '\n\n' +
+            '🎉 Data sudah sinkron dengan server!'
+        );
+    }
 }
 
-// Upload data SIJAB dari admin ke Sheets (untuk sinkron ke HP guru)
+// FUNGSI 3: uploadSijabToSheets (dengan deteksi perangkat)
 async function uploadSijabToSheets() {
     const btn = event.target;
-    btn.disabled = true; btn.textContent = '⏳ Mengupload...';
     
     const sijab = {
         guru:   JSON.parse(localStorage.getItem('guru')   || '[]'),
@@ -277,18 +312,41 @@ async function uploadSijabToSheets() {
     };
     
     if (sijab.guru.length === 0 && sijab.jadwal.length === 0) {
-        alert('⚠️ Data SIJAB kosong! Buka SIJAB utama dulu dan input data.');
-        btn.disabled = false; btn.textContent = '📤 Upload Data SIJAB ke Server';
+        alert(
+            '⚠️ PERANGKAT INI TIDAK PUNYA DATA SIJAB!\n\n' +
+            'Cara upload yang BENAR:\n' +
+            '1️⃣ Buka aplikasi di LAPTOP tempat Anda input jadwal\n' +
+            '2️⃣ Pastikan SIJAB utama sudah dibuka (data muncul)\n' +
+            '3️⃣ Buka absensi.html di LAPTOP yang sama\n' +
+            '4️⃣ Login admin → klik tombol ini lagi\n\n' +
+            '💡 HP guru hanya perlu klik "🔄 Sync Data" saja.'
+        );
         return;
     }
     
+    btn.disabled = true; 
+    btn.textContent = '⏳ Mengupload ' + sijab.guru.length + ' guru...';
+    
     const result = await apiPost('saveSijab', sijab);
+    
     if (result.ok) {
-        alert(`✅ Data SIJAB terupload ke server!\n${sijab.guru.length} guru, ${sijab.jadwal.length} jadwal.`);
+        SYNC_CACHE.sijab = sijab;
+        alert(
+            '✅ SUKSES UPLOAD KE SERVER!\n\n' +
+            '📊 Ringkasan:\n' +
+            '• Guru: ' + sijab.guru.length + '\n' +
+            '• Kelas: ' + sijab.kelas.length + '\n' +
+            '• Mapel: ' + sijab.mapel.length + '\n' +
+            '• Ruangan: ' + sijab.ruang.length + '\n' +
+            '• Jadwal: ' + sijab.jadwal.length + '\n\n' +
+            '📱 Sekarang buka HP guru → klik "🔄 Sync Data"'
+        );
     } else {
-        alert('❌ Gagal: ' + (result.error || 'Unknown'));
+        alert('❌ Gagal: ' + (result.error || 'Unknown error'));
     }
-    btn.disabled = false; btn.textContent = '📤 Upload Data SIJAB ke Server';
+    
+    btn.disabled = false; 
+    btn.textContent = '📤 Upload Data SIJAB ke Server';
 }
 
 // ============================================================
@@ -542,7 +600,6 @@ async function kirimAbsensi() {
 
     let result;
     if (sudah) {
-        // Absen pulang
         result = await apiPost('updateAbsensi', { id: sudah.id, waktuKeluar: waktu });
         if (result.ok) {
             sudah.waktuKeluar = waktu;
@@ -552,7 +609,6 @@ async function kirimAbsensi() {
             alert('❌ Gagal: ' + (result.error || 'Unknown'));
         }
     } else {
-        // Absen masuk
         const payload = {
             id: Date.now(),
             nip: s.nip, nama: s.nama,
@@ -581,7 +637,6 @@ async function kirimAbsensi() {
 // INIT
 // ============================================================
 window.addEventListener('load', async () => {
-    // Sync otomatis saat aplikasi dibuka (semua perangkat dapat data terbaru)
     await syncFromSheets();
     route();
 });
