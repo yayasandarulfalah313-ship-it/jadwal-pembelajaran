@@ -1,5 +1,6 @@
 // ============================================================
 // SIJAB ABSENSI - Versi Sync (Data lewat Google Sheets)
+// FINAL VERSION - dengan perbaikan tombol Kirim
 // ============================================================
 const ADMIN_USER = 'admin';
 const ADMIN_PASS = 'admin123';
@@ -162,10 +163,8 @@ function route() {
 }
 
 // ============================================================
-// ADMIN - 3 FUNGSI YANG DIPERBAIKI
+// ADMIN
 // ============================================================
-
-// FUNGSI 1: loadAdminData (dengan deteksi data kosong)
 async function loadAdminData() {
     const data = getSijabData();
     const sel = document.getElementById('newNipSelect');
@@ -258,7 +257,6 @@ async function testConnection() {
     }
 }
 
-// FUNGSI 2: manualSync (dengan pesan jelas kalau data kosong)
 async function manualSync() {
     const btn = event.target;
     btn.disabled = true;
@@ -299,7 +297,6 @@ async function manualSync() {
     }
 }
 
-// FUNGSI 3: uploadSijabToSheets (dengan deteksi perangkat)
 async function uploadSijabToSheets() {
     const btn = event.target;
     
@@ -495,7 +492,7 @@ async function manualSyncGuru() {
 }
 
 // ============================================================
-// KAMERA ABSEN
+// KAMERA ABSEN (DIPERBAIKI)
 // ============================================================
 function mulaiAbsen() {
     const s = getSession();
@@ -527,6 +524,7 @@ function mulaiAbsen() {
 
 function triggerKamera() { document.getElementById('fotoInput').click(); }
 
+// ✅ DIPERBAIKI: Tambah setTimeout untuk memastikan DOM terupdate
 function handleFotoTaken(event) {
     const file = event.target.files[0];
     if (!file) return;
@@ -538,7 +536,8 @@ function handleFotoTaken(event) {
         document.getElementById('kameraPlaceholder').style.display = 'none';
         document.getElementById('syaratBox').style.display = 'block';
         ambilLokasi();
-        checkCanSubmit();
+        // PENTING: Panggil checkCanSubmit setelah foto diproses
+        setTimeout(checkCanSubmit, 200);
     };
     reader.readAsDataURL(file);
 }
@@ -568,14 +567,44 @@ function ambilLokasi() {
     );
 }
 
+// ✅ DIPERBAIKI: Versi lebih robust dengan logging
 function checkCanSubmit() {
-    const ket = document.getElementById('ketInput').value.trim();
+    const ketInput = document.getElementById('ketInput');
     const btn = document.getElementById('btnKirim');
-    if (currentFoto && ket) {
-        btn.disabled = false; btn.className = 'btn-kirim enabled';
-    } else {
-        btn.disabled = true; btn.className = 'btn-kirim';
+    
+    if (!ketInput || !btn) {
+        console.warn('checkCanSubmit: element tidak ditemukan');
+        return;
     }
+    
+    const ket = ketInput.value.trim();
+    
+    console.log('checkCanSubmit:', { 
+        currentFoto: currentFoto ? 'ADA (' + currentFoto.length + ' char)' : 'KOSONG', 
+        ket: ket
+    });
+    
+    if (currentFoto && ket.length > 0) {
+        btn.disabled = false;
+        btn.className = 'btn-kirim enabled';
+        console.log('✅ Tombol Kirim AKTIF');
+    } else {
+        btn.disabled = true;
+        btn.className = 'btn-kirim';
+        if (!currentFoto) console.log('❌ Foto belum diambil');
+        if (!ket) console.log('❌ Keterangan kosong');
+    }
+}
+
+// ✅ FUNGSI BARU: Untuk tombol debug
+function cekStatusManual() {
+    const ket = document.getElementById('ketInput').value.trim();
+    alert(
+        '📊 Status Tombol Kirim:\n\n' +
+        '📷 Foto: ' + (currentFoto ? '✅ ADA (' + currentFoto.length + ' karakter)' : '❌ KOSONG') + '\n' +
+        '📝 Keterangan: ' + (ket ? '✅ "' + ket + '"' : '❌ KOSONG') + '\n\n' +
+        (currentFoto && ket ? '✅ Tombol harusnya HIJAU (aktif)' : '❌ Tombol masih ABU-ABU (belum lengkap)')
+    );
 }
 
 function kembaliKeBeranda() {
