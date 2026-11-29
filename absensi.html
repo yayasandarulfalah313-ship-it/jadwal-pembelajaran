@@ -82,7 +82,7 @@
         </div>
     </div>
 
-    <!-- HALAMAN GURU - BERANDA -->
+    <!-- HALAMAN GURU -->
     <div id="guruPage" class="page">
         <div class="guru-header">
             <p class="greeting">Assalamu'alaikum</p>
@@ -123,16 +123,20 @@
                     </div>
                 </div>
 
-                <div class="schedule-card">
-                    <div class="schedule-header">
-                        <h3 id="todayDate">17 November 2026</h3>
-                        <p id="jadwalStatus" class="no-jadwal">Belum ada jadwal</p>
-                    </div>
-                    <div id="scheduleList" class="schedule-list"></div>
-                    <button id="btnMulaiAbsen" class="btn-absen" disabled onclick="mulaiAbsen()">Mulai Absen</button>
+                <!-- JAM REAL-TIME -->
+                <div class="jam-card">
+                    <div class="jam-label">⏰ Waktu Sekarang</div>
+                    <div class="jam-waktu" id="jamSekarang">--:--:--</div>
+                    <div class="jam-tanggal" id="todayDate">-</div>
                 </div>
 
-                <h3 class="section-title">Riwayat Kehadiran Hari ini</h3>
+                <!-- DAFTAR JADWAL HARI INI -->
+                <h3 class="section-title">📅 Jadwal Mengajar Hari Ini</h3>
+                <div id="daftarJadwal" class="daftar-jadwal">
+                    <!-- Diisi otomatis oleh JS -->
+                </div>
+
+                <h3 class="section-title">📋 Riwayat Kehadiran Hari Ini</h3>
                 <div id="riwayatHariIni"></div>
             </div>
         </div>
@@ -170,7 +174,7 @@
         </nav>
     </div>
 
-    <!-- HALAMAN KAMERA ABSEN (DIPERBAIKI) -->
+    <!-- HALAMAN KAMERA ABSEN -->
     <div id="kameraPage" class="page">
         <header class="kamera-header">
             <button onclick="kembaliKeBeranda()" class="btn-back">← Kembali</button>
@@ -178,7 +182,26 @@
         </header>
         
         <div class="kamera-container">
-            <!-- AREA KAMERA / PREVIEW FOTO -->
+            <!-- Info Jadwal yang Sedang Diajar -->
+            <div class="jadwal-info-box" id="jadwalInfoBox">
+                <div class="jadwal-info-row">
+                    <span class="label">📚 Mapel:</span>
+                    <span class="value" id="infoMapel">-</span>
+                </div>
+                <div class="jadwal-info-row">
+                    <span class="label">🏫 Kelas:</span>
+                    <span class="value" id="infoKelas">-</span>
+                </div>
+                <div class="jadwal-info-row">
+                    <span class="label">🕐 Jam:</span>
+                    <span class="value" id="infoJam">-</span>
+                </div>
+                <div class="jadwal-info-row">
+                    <span class="label">⏰ Waktu:</span>
+                    <span class="value" id="infoWaktu">-</span>
+                </div>
+            </div>
+
             <div class="kamera-box" id="kameraBox" onclick="triggerKamera()">
                 <img id="fotoPreview" class="foto-preview" style="display:none;">
                 <div id="kameraPlaceholder" class="kamera-placeholder">
@@ -190,25 +213,17 @@
                 </div>
             </div>
 
-            <!-- INPUT FILE KAMERA (HIDDEN) -->
             <input type="file" id="fotoInput" accept="image/*" capture="user" onchange="handleFotoTaken(event)" style="display:none;">
 
-            <!-- KETERANGAN (DIPERBAIKI: oninput ditambahkan) -->
             <div class="form-group-ket">
                 <label class="label-required">* Keterangan</label>
                 <textarea id="ketInput" rows="3" placeholder="Tulis keterangan absensi..." oninput="checkCanSubmit()"></textarea>
-                <!-- Tombol Debug (opsional, bisa dihapus jika sudah stabil) -->
-                <button onclick="cekStatusManual()" style="margin-top:8px; padding:6px 12px; font-size:11px; background:#FF9800; color:white; border:none; border-radius:4px; cursor:pointer;">
-                    🔍 Cek Status Tombol Kirim
-                </button>
             </div>
 
-            <!-- LOKASI -->
             <div class="lokasi-box" id="lokasiBox" style="display:none;">
                 <p class="lokasi-text" id="lokasiText">📍 Mengambil lokasi...</p>
             </div>
 
-            <!-- SYARAT & KETENTUAN -->
             <div class="syarat-box" id="syaratBox" style="display:none;">
                 <div class="syarat-header">
                     <div class="syarat-icon">✓</div>
@@ -221,7 +236,6 @@
                 </ul>
             </div>
 
-            <!-- TOMBOL KIRIM -->
             <button id="btnKirim" class="btn-kirim" disabled onclick="kirimAbsensi()">Kirim</button>
         </div>
     </div>
