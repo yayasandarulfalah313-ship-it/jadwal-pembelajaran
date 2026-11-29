@@ -1,6 +1,6 @@
 // ============================================================
-// SIJAB ABSENSI - Versi Sync (Data lewat Google Sheets)
-// FINAL VERSION - dengan perbaikan tombol Kirim
+// SIJAB ABSENSI - Versi Jam Real-Time
+// Absensi terbuka hanya saat jam pelajaran berlangsung
 // ============================================================
 const ADMIN_USER = 'admin';
 const ADMIN_PASS = 'admin123';
@@ -21,9 +21,10 @@ let currentFoto = '';
 let currentLokasi = '';
 let selectedJadwal = null;
 let SYNC_CACHE = { absensi: [], akun: [], sijab: null, lastSync: 0 };
+let jadwalTimer = null; // Timer untuk update status setiap detik
 
 // ============================================================
-// NETWORK - POST (avoid CORS preflight)
+// NETWORK
 // ============================================================
 async function apiPost(action, data) {
     const payload = Object.assign({ action: action }, data);
@@ -52,7 +53,7 @@ async function apiGet(action) {
 }
 
 // ============================================================
-// SYNC - Ambil data dari Sheets
+// SYNC
 // ============================================================
 async function syncFromSheets() {
     const status = document.getElementById('syncStatus');
@@ -109,7 +110,7 @@ function setUsersLocal(d) { localStorage.setItem('sijab_users', JSON.stringify(d
 function setAbsensiLocal(d) { localStorage.setItem('sijab_absensi', JSON.stringify(d)); }
 
 // ============================================================
-// UTILITAS
+// UTILITAS WAKTU
 // ============================================================
 function getTodayName() {
     return ['Ahad','Senin','Selasa','Rabu','Kamis','Jumat','Sabtu'][new Date().getDay()];
@@ -119,6 +120,24 @@ function getTodayDisplay() {
     const b = ['Januari','Februari','Maret','April','Mei','Juni','Juli','Agustus','September','Oktober','November','Desember'];
     const n = new Date();
     return `${n.getDate()} ${b[n.getMonth()]} ${n.getFullYear()}`;
+}
+
+// Konversi "HH:MM" ke menit total
+function waktuToMenit(waktuStr) {
+    const [h, m] = waktuStr.split(':').map(Number);
+    return h * 60 + m;
+}
+
+// Ambil waktu sekarang dalam menit
+function currentTimeInMenit() {
+    const now = new Date();
+    return now.getHours() * 60 + now.getMinutes();
+}
+
+// Format waktu sekarang "HH:MM:SS"
+function formatWaktuSekarang() {
+    const now = new Date();
+    return `${now.getHours().toString().padStart(2,'0')}:${now.getMinutes().toString().padStart(2,'0')}:${now.getSeconds().toString().padStart(2,'0')}`;
 }
 
 // ============================================================
@@ -379,7 +398,7 @@ function exportCSV2() {
 }
 
 // ============================================================
-// GURU
+// GURU - JADWAL REAL-TIME
 // ============================================================
 function showGuruTab(tabId, el) {
     document.querySelectorAll('.guru-tab').forEach(t => t.classList.remove('active'));
@@ -395,51 +414,220 @@ function slotHariIni(nip) {
     return sj.jadwal.filter(j => j.guru === nip && j.hari === getTodayName()).sort((a,b) => parseInt(a.jam) - parseInt(b.jam));
 }
 
+// Cek status waktu untuk satu jadwal
+function cekStatusJadwal(jadwal) {
+    const waktu = WAKTU_MAP[String(jadwal.jam)];
+    if (!waktu) return { status: 'error', pesan: 'Waktu tidak valid' };
+    
+    const mulai = waktuToMenit(waktu.mulai);
+    const selesai = waktuToMenit(waktu.selesai);
+    const sekarang = currentTimeInMenit();
+    
+    if (sekarang < mulai) {
+        const sisa = mulai - sekarang;
+        return { 
+            status: 'belum', 
+            pesan: `⏳ Belum waktunya (${sisa} menit lagi)`,
+            badge: 'BELUM',
+            badgeClass: 'status-badge-belum'
+        };
+    } else if (sekarang >= mulai && sekarang <= selesai) {
+        return { 
+            status: 'terbuka', 
+            pesan: `🟢 TERBUKA (${waktu.mulai} - ${waktu.selesai})`,
+            badge: 'ABSEN SEKARANG',
+            badgeClass: 'status-badge-terbuka'
+        };
+    } else {
+        return { 
+            status: 'lewat', 
+            pesan: `🔴 Sudah berakhir (selesai ${waktu.selesai})`,
+            badge: 'SUDAH LEWAT',
+            badgeClass: 'status-badge-lewat'
+        };
+    }
+}
+
+// Cek apakah jadwal ini sudah diabsen hari ini
+function sudahAbsen(jadwal, nip) {
+    return getAbsensi().find(r => 
+        String(r.nip) === String(nip) && 
+        r.tanggal === getTodayISO() && 
+        String(r.jam) === String(jadwal.jam) &&
+        r.kelas === jadwal.kelas
+    );
+}
+
+// Render daftar jadwal dengan status real-time
+function renderDaftarJadwal() {
+    const s = getSession();
+    if (!s) return;
+    
+    const slots = slotHariIni(s.nip);
+    const container = document.getElementById('daftarJadwal');
+    
+    if (slots.length === 0) {
+        container.innerHTML = `
+            <div class="empty-jadwal">
+                <div class="icon">📭</div>
+                <p>Tidak ada jadwal mengajar hari ini</p>
+                <p style="font-size:12px; margin-top:8px;">${getTodayName()}, ${getTodayDisplay()}</p>
+            </div>
+        `;
+        return;
+    }
+    
+    let html = '';
+    slots.forEach((j, idx) => {
+        const m = getSijabData().mapel.find(x => x.kode === j.mapel);
+        const mapelNama = m ? m.nama : j.mapel;
+        const waktu = WAKTU_MAP[String(j.jam)];
+        const absenRecord = sudahAbsen(j, s.nip);
+        
+        let statusInfo;
+        let statusClass;
+        let btnClass;
+        let btnText;
+        let btnDisabled;
+        let btnOnclick;
+        
+        if (absenRecord) {
+            // Sudah absen
+            statusClass = 'status-sudah';
+            statusInfo = { badge: '✅ SUDAH ABSEN', badgeClass: 'status-badge-sudah', pesan: `Absen pukul ${absenRecord.waktuAbsensi}` };
+            btnClass = 'sudah';
+            btnText = '✅ Sudah Absen';
+            btnDisabled = 'disabled';
+            btnOnclick = '';
+        } else {
+            // Belum absen - cek waktu
+            statusInfo = cekStatusJadwal(j);
+            statusClass = `status-${statusInfo.status}`;
+            
+            if (statusInfo.status === 'terbuka') {
+                btnClass = 'terbuka';
+                btnText = '📸 MULAI ABSEN';
+                btnDisabled = '';
+                btnOnclick = `onclick="mulaiAbsenJadwal(${idx})"`;
+            } else if (statusInfo.status === 'belum') {
+                btnClass = 'belum';
+                btnText = `🔒 ${statusInfo.pesan}`;
+                btnDisabled = 'disabled';
+                btnOnclick = '';
+            } else {
+                btnClass = 'lewat';
+                btnText = `🔒 ${statusInfo.pesan}`;
+                btnDisabled = 'disabled';
+                btnOnclick = '';
+            }
+        }
+        
+        html += `
+            <div class="jadwal-item ${statusClass}" id="jadwal-${idx}">
+                <div class="jadwal-item-header">
+                    <div class="jadwal-item-jam">Jam ke-${j.jam}</div>
+                    <div class="jadwal-item-status ${statusInfo.badgeClass}">${statusInfo.badge}</div>
+                </div>
+                <div class="jadwal-item-detail">
+                    <div class="jadwal-item-mapel">${mapelNama}</div>
+                    <div class="jadwal-item-kelas">🏫 ${j.kelas}</div>
+                </div>
+                <div class="jadwal-item-waktu">🕐 ${waktu.mulai} - ${waktu.selesai}</div>
+                <button class="btn-absen-jadwal ${btnClass}" ${btnDisabled} ${btnOnclick}>${btnText}</button>
+            </div>
+        `;
+    });
+    
+    container.innerHTML = html;
+}
+
+// Update jam real-time dan refresh status jadwal setiap detik
+function startJadwalTimer() {
+    // Clear timer lama jika ada
+    if (jadwalTimer) clearInterval(jadwalTimer);
+    
+    // Update jam sekarang
+    function updateJam() {
+        const jamEl = document.getElementById('jamSekarang');
+        if (jamEl) jamEl.textContent = formatWaktuSekarang();
+    }
+    
+    updateJam(); // Update langsung
+    jadwalTimer = setInterval(() => {
+        updateJam();
+        // Refresh status jadwal setiap detik (hanya jika di tab beranda)
+        if (document.getElementById('tabBeranda').classList.contains('active')) {
+            renderDaftarJadwal();
+        }
+    }, 1000);
+}
+
+function stopJadwalTimer() {
+    if (jadwalTimer) {
+        clearInterval(jadwalTimer);
+        jadwalTimer = null;
+    }
+}
+
 function loadGuruData() {
     const s = getSession();
     document.getElementById('guruNameDisplay').textContent = s.nama.toUpperCase();
     document.getElementById('todayDate').textContent = getTodayDisplay();
-
-    const slots = slotHariIni(s.nip);
-    const status = document.getElementById('jadwalStatus');
-    const btn = document.getElementById('btnMulaiAbsen');
-    const list = document.getElementById('scheduleList');
-
-    list.innerHTML = '';
-
-    if (slots.length === 0) {
-        status.textContent = 'Belum ada jadwal';
-        status.className = 'no-jadwal';
-        btn.disabled = true;
-        btn.className = 'btn-absen';
-        btn.textContent = 'Mulai Absen';
-    } else {
-        const waktu = WAKTU_MAP[String(slots[0].jam)];
-        const keluar = WAKTU_MAP[String(slots[slots.length-1].jam)];
-        status.textContent = `Hari ini Anda mengajar ${slots.length} jam — ${waktu.mulai} s/d ${keluar.selesai}`;
-        status.className = 'has-jadwal';
-
-        slots.forEach(j => {
-            const m = getSijabData().mapel.find(x => x.kode === j.mapel);
-            list.innerHTML += `<div class="schedule-item"><span>Jam ${j.jam} (${WAKTU_MAP[String(j.jam)].mulai}-${WAKTU_MAP[String(j.jam)].selesai})</span><span>${m ? m.nama : j.mapel} • ${j.kelas}</span></div>`;
-        });
-
-        const sudah = getAbsensi().find(r => String(r.nip) === String(s.nip) && r.tanggal === getTodayISO());
-        if (sudah && sudah.waktuKeluar) {
-            btn.disabled = true;
-            btn.textContent = '✅ Sudah Absen Penuh';
-            btn.className = 'btn-absen enabled';
-        } else if (sudah) {
-            btn.disabled = false;
-            btn.textContent = 'Selesai Absen (Pulang)';
-            btn.className = 'btn-absen enabled';
-        } else {
-            btn.disabled = false;
-            btn.textContent = 'Mulai Absen';
-            btn.className = 'btn-absen enabled';
-        }
-    }
+    
+    // Render daftar jadwal dengan status real-time
+    renderDaftarJadwal();
+    
+    // Mulai timer update setiap detik
+    startJadwalTimer();
+    
     renderRiwayatHariIni();
+}
+
+// Mulai absen untuk jadwal spesifik
+function mulaiAbsenJadwal(idx) {
+    const s = getSession();
+    const slots = slotHariIni(s.nip);
+    const jadwal = slots[idx];
+    
+    if (!jadwal) return alert('Jadwal tidak ditemukan!');
+    
+    // Validasi waktu lagi sebelum buka kamera
+    const statusInfo = cekStatusJadwal(jadwal);
+    if (statusInfo.status !== 'terbuka') {
+        return alert('⚠️ Waktu absensi tidak tersedia!\n\n' + statusInfo.pesan);
+    }
+    
+    selectedJadwal = jadwal;
+    
+    // Tampilkan info jadwal di halaman kamera
+    const m = getSijabData().mapel.find(x => x.kode === jadwal.mapel);
+    const waktu = WAKTU_MAP[String(jadwal.jam)];
+    document.getElementById('infoMapel').textContent = m ? m.nama : jadwal.mapel;
+    document.getElementById('infoKelas').textContent = jadwal.kelas;
+    document.getElementById('infoJam').textContent = `Jam ke-${jadwal.jam}`;
+    document.getElementById('infoWaktu').textContent = `${waktu.mulai} - ${waktu.selesai}`;
+    
+    // Reset form
+    currentFoto = '';
+    currentLokasi = '';
+    document.getElementById('fotoPreview').style.display = 'none';
+    document.getElementById('kameraPlaceholder').style.display = 'block';
+    document.getElementById('ketInput').value = '';
+    document.getElementById('syaratBox').style.display = 'none';
+    document.getElementById('lokasiBox').style.display = 'none';
+    document.getElementById('btnKirim').disabled = true;
+    document.getElementById('btnKirim').className = 'btn-kirim';
+    document.getElementById('kameraTitle').textContent = `Absen: ${jadwal.kelas} (Jam ${jadwal.jam})`;
+    
+    // Pindah halaman
+    document.getElementById('guruPage').style.display = 'none';
+    document.getElementById('kameraPage').style.display = 'block';
+    
+    // Stop timer saat di halaman kamera
+    stopJadwalTimer();
+    
+    // Auto-trigger kamera
+    setTimeout(() => { triggerKamera(); }, 300);
 }
 
 function renderRiwayatHariIni() {
@@ -492,39 +680,10 @@ async function manualSyncGuru() {
 }
 
 // ============================================================
-// KAMERA ABSEN (DIPERBAIKI)
+// KAMERA ABSEN
 // ============================================================
-function mulaiAbsen() {
-    const s = getSession();
-    const slots = slotHariIni(s.nip);
-    if (slots.length === 0) return alert('Tidak ada jadwal hari ini.');
-
-    const sudah = getAbsensi().find(r => String(r.nip) === String(s.nip) && r.tanggal === getTodayISO());
-    if (sudah && sudah.waktuKeluar) return alert('Absensi hari ini sudah lengkap.');
-
-    selectedJadwal = slots[0];
-    
-    currentFoto = '';
-    currentLokasi = '';
-    document.getElementById('fotoPreview').style.display = 'none';
-    document.getElementById('kameraPlaceholder').style.display = 'block';
-    document.getElementById('ketInput').value = '';
-    document.getElementById('syaratBox').style.display = 'none';
-    document.getElementById('lokasiBox').style.display = 'none';
-    document.getElementById('btnKirim').disabled = true;
-    document.getElementById('btnKirim').className = 'btn-kirim';
-
-    document.getElementById('kameraTitle').textContent = sudah ? 'Absen Pulang' : 'Mulai Absen';
-
-    document.getElementById('guruPage').style.display = 'none';
-    document.getElementById('kameraPage').style.display = 'block';
-
-    setTimeout(() => { triggerKamera(); }, 300);
-}
-
 function triggerKamera() { document.getElementById('fotoInput').click(); }
 
-// ✅ DIPERBAIKI: Tambah setTimeout untuk memastikan DOM terupdate
 function handleFotoTaken(event) {
     const file = event.target.files[0];
     if (!file) return;
@@ -536,7 +695,6 @@ function handleFotoTaken(event) {
         document.getElementById('kameraPlaceholder').style.display = 'none';
         document.getElementById('syaratBox').style.display = 'block';
         ambilLokasi();
-        // PENTING: Panggil checkCanSubmit setelah foto diproses
         setTimeout(checkCanSubmit, 200);
     };
     reader.readAsDataURL(file);
@@ -567,49 +725,30 @@ function ambilLokasi() {
     );
 }
 
-// ✅ DIPERBAIKI: Versi lebih robust dengan logging
 function checkCanSubmit() {
     const ketInput = document.getElementById('ketInput');
     const btn = document.getElementById('btnKirim');
     
-    if (!ketInput || !btn) {
-        console.warn('checkCanSubmit: element tidak ditemukan');
-        return;
-    }
+    if (!ketInput || !btn) return;
     
     const ket = ketInput.value.trim();
-    
-    console.log('checkCanSubmit:', { 
-        currentFoto: currentFoto ? 'ADA (' + currentFoto.length + ' char)' : 'KOSONG', 
-        ket: ket
-    });
     
     if (currentFoto && ket.length > 0) {
         btn.disabled = false;
         btn.className = 'btn-kirim enabled';
-        console.log('✅ Tombol Kirim AKTIF');
     } else {
         btn.disabled = true;
         btn.className = 'btn-kirim';
-        if (!currentFoto) console.log('❌ Foto belum diambil');
-        if (!ket) console.log('❌ Keterangan kosong');
     }
-}
-
-// ✅ FUNGSI BARU: Untuk tombol debug
-function cekStatusManual() {
-    const ket = document.getElementById('ketInput').value.trim();
-    alert(
-        '📊 Status Tombol Kirim:\n\n' +
-        '📷 Foto: ' + (currentFoto ? '✅ ADA (' + currentFoto.length + ' karakter)' : '❌ KOSONG') + '\n' +
-        '📝 Keterangan: ' + (ket ? '✅ "' + ket + '"' : '❌ KOSONG') + '\n\n' +
-        (currentFoto && ket ? '✅ Tombol harusnya HIJAU (aktif)' : '❌ Tombol masih ABU-ABU (belum lengkap)')
-    );
 }
 
 function kembaliKeBeranda() {
     document.getElementById('kameraPage').style.display = 'none';
     document.getElementById('guruPage').style.display = 'block';
+    // Restart timer saat kembali ke beranda
+    startJadwalTimer();
+    // Refresh daftar jadwal
+    renderDaftarJadwal();
 }
 
 async function kirimAbsensi() {
@@ -619,47 +758,39 @@ async function kirimAbsensi() {
     if (!ket) return alert('Keterangan wajib diisi!');
     if (!selectedJadwal) return alert('Jadwal tidak ditemukan!');
 
+    // Validasi waktu lagi sebelum kirim
+    const statusInfo = cekStatusJadwal(selectedJadwal);
+    if (statusInfo.status !== 'terbuka') {
+        return alert('⚠️ Waktu absensi sudah berakhir!\n\n' + statusInfo.pesan);
+    }
+
     const btn = document.getElementById('btnKirim');
     btn.disabled = true; btn.textContent = '⏳ Mengirim ke server...';
 
     const now = new Date();
     const waktu = `${now.getHours().toString().padStart(2,'0')}:${now.getMinutes().toString().padStart(2,'0')}`;
-    const slots = slotHariIni(s.nip);
-    const sudah = getAbsensi().find(r => String(r.nip) === String(s.nip) && r.tanggal === getTodayISO());
 
-    let result;
-    if (sudah) {
-        result = await apiPost('updateAbsensi', { id: sudah.id, waktuKeluar: waktu });
-        if (result.ok) {
-            sudah.waktuKeluar = waktu;
-            setAbsensiLocal(getAbsensi());
-            alert('✅ Absen pulang tersimpan di server!');
-        } else {
-            alert('❌ Gagal: ' + (result.error || 'Unknown'));
-        }
+    const payload = {
+        id: Date.now(),
+        nip: s.nip, nama: s.nama,
+        tanggal: getTodayISO(), hari: getTodayName(),
+        kelas: selectedJadwal.kelas, jam: selectedJadwal.jam, mapel: selectedJadwal.mapel,
+        totalJam: 1,
+        waktuAbsensi: waktu, waktuKeluar: null,
+        foto: currentFoto, keterangan: ket, lokasi: currentLokasi
+    };
+    
+    const result = await apiPost('appendAbsensi', payload);
+    if (result.ok) {
+        SYNC_CACHE.absensi.push(payload);
+        setAbsensiLocal(SYNC_CACHE.absensi);
+        alert(`✅ Absensi berhasil!\n\n📚 ${selectedJadwal.mapel}\n🏫 ${selectedJadwal.kelas}\n🕐 Jam ${selectedJadwal.jam}\n⏰ ${waktu}`);
     } else {
-        const payload = {
-            id: Date.now(),
-            nip: s.nip, nama: s.nama,
-            tanggal: getTodayISO(), hari: getTodayName(),
-            kelas: selectedJadwal.kelas, jam: selectedJadwal.jam, mapel: selectedJadwal.mapel,
-            totalJam: slots.length,
-            waktuAbsensi: waktu, waktuKeluar: null,
-            foto: currentFoto, keterangan: ket, lokasi: currentLokasi
-        };
-        result = await apiPost('appendAbsensi', payload);
-        if (result.ok) {
-            SYNC_CACHE.absensi.push(payload);
-            setAbsensiLocal(SYNC_CACHE.absensi);
-            alert('✅ Absensi masuk tersimpan & terkirim ke Google Sheets!');
-        } else {
-            alert('❌ Gagal: ' + (result.error || 'Unknown'));
-        }
+        alert('❌ Gagal: ' + (result.error || 'Unknown'));
     }
 
     btn.disabled = false; btn.textContent = 'Kirim';
     kembaliKeBeranda();
-    loadGuruData();
 }
 
 // ============================================================
@@ -668,4 +799,9 @@ async function kirimAbsensi() {
 window.addEventListener('load', async () => {
     await syncFromSheets();
     route();
+});
+
+// Cleanup timer saat halaman ditutup
+window.addEventListener('beforeunload', () => {
+    stopJadwalTimer();
 });
