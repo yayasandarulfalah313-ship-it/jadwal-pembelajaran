@@ -46,7 +46,6 @@
                 </table>
             </div>
 
-            <!-- ===== CARD STATUS KONEKSI (DENGAN TOMBOL BARU) ===== -->
             <div class="card">
                 <h4>🔗 Status Koneksi Google Sheets</h4>
                 <div class="url-status">
@@ -62,7 +61,6 @@
                 <p id="testStatus" class="success"></p>
                 <p id="syncStatus" class="success"></p>
             </div>
-            <!-- ===== AKHIR CARD STATUS KONEKSI ===== -->
 
             <div class="card">
                 <h4>📊 Rekap Absensi</h4>
@@ -172,7 +170,7 @@
         </nav>
     </div>
 
-    <!-- HALAMAN KAMERA ABSEN -->
+    <!-- HALAMAN KAMERA ABSEN (DIPERBAIKI) -->
     <div id="kameraPage" class="page">
         <header class="kamera-header">
             <button onclick="kembaliKeBeranda()" class="btn-back">← Kembali</button>
@@ -180,6 +178,7 @@
         </header>
         
         <div class="kamera-container">
+            <!-- AREA KAMERA / PREVIEW FOTO -->
             <div class="kamera-box" id="kameraBox" onclick="triggerKamera()">
                 <img id="fotoPreview" class="foto-preview" style="display:none;">
                 <div id="kameraPlaceholder" class="kamera-placeholder">
@@ -191,17 +190,25 @@
                 </div>
             </div>
 
+            <!-- INPUT FILE KAMERA (HIDDEN) -->
             <input type="file" id="fotoInput" accept="image/*" capture="user" onchange="handleFotoTaken(event)" style="display:none;">
 
+            <!-- KETERANGAN (DIPERBAIKI: oninput ditambahkan) -->
             <div class="form-group-ket">
                 <label class="label-required">* Keterangan</label>
-                <textarea id="ketInput" rows="3" placeholder="Tulis keterangan absensi..."></textarea>
+                <textarea id="ketInput" rows="3" placeholder="Tulis keterangan absensi..." oninput="checkCanSubmit()"></textarea>
+                <!-- Tombol Debug (opsional, bisa dihapus jika sudah stabil) -->
+                <button onclick="cekStatusManual()" style="margin-top:8px; padding:6px 12px; font-size:11px; background:#FF9800; color:white; border:none; border-radius:4px; cursor:pointer;">
+                    🔍 Cek Status Tombol Kirim
+                </button>
             </div>
 
+            <!-- LOKASI -->
             <div class="lokasi-box" id="lokasiBox" style="display:none;">
                 <p class="lokasi-text" id="lokasiText">📍 Mengambil lokasi...</p>
             </div>
 
+            <!-- SYARAT & KETENTUAN -->
             <div class="syarat-box" id="syaratBox" style="display:none;">
                 <div class="syarat-header">
                     <div class="syarat-icon">✓</div>
@@ -214,6 +221,7 @@
                 </ul>
             </div>
 
+            <!-- TOMBOL KIRIM -->
             <button id="btnKirim" class="btn-kirim" disabled onclick="kirimAbsensi()">Kirim</button>
         </div>
     </div>
