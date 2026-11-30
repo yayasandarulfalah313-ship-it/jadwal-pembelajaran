@@ -18,6 +18,11 @@ let logoSettings = JSON.parse(localStorage.getItem('logoSettings') || '{"src":""
 let currentCetakMode = 'guru';
 let autoSyncTimer = null;
 
+// ========== VARIABEL EDIT JADWAL ==========
+let editMode = false;
+let editGroupIds = [];
+let currentEditGroups = {};
+
 // ========== SAVE + AUTO-SYNC ==========
 function save() {
     try {
@@ -282,6 +287,9 @@ function filterKelasCetak() {
 
 // ========== JADWAL ==========
 function tambahJadwal() {
+    if (editMode) {
+        return alert('⚠️ Anda sedang dalam mode Edit. Klik "Batal Edit" atau "Simpan Perubahan" terlebih dahulu.');
+    }
     const guru = document.getElementById('jGuru').value;
     const mapel = document.getElementById('jMapel').value;
     const kelas = document.getElementById('jKelas').value;
@@ -321,14 +329,32 @@ function tambahJadwal() {
     status.innerHTML = `<div class="alert alert-success">✅ Jadwal ${jumlahJam} jam tersimpan & auto-sync ke Sheets!</div>`;
     resetFormJadwal();
 }
+
 function resetFormJadwal() {
     ['jGuru','jMapel','jKelas','jRuang','jTingkatan'].forEach(id => { const el = document.getElementById(id); if (el) el.value = ''; });
-    document.getElementById('jHari').value = 'Senin';
-    document.getElementById('jJamMulai').value = '1';
-    document.getElementById('jJmlJam').value = '1';
-    document.getElementById('inputStatus').innerHTML = '';
+    const hariEl = document.getElementById('jHari'); if (hariEl) hariEl.value = 'Senin';
+    const jamMulaiEl = document.getElementById('jJamMulai'); if (jamMulaiEl) jamMulaiEl.value = '1';
+    const jmlJamEl = document.getElementById('jJmlJam'); if (jmlJamEl) jmlJamEl.value = '1';
+    const statusEl = document.getElementById('inputStatus'); if (statusEl) statusEl.innerHTML = '';
     updateJamPreview();
+    
+    // Jika sedang edit mode, jangan reset judul/tombol
+    if (editMode) return;
+    
+    const titleEl = document.getElementById('formJadwalTitle');
+    if (titleEl) titleEl.innerText = '✏️ Input Jadwal Pembelajaran';
+    
+    const btnSimpan = document.getElementById('btnSimpanJadwal');
+    if (btnSimpan) {
+        btnSimpan.innerText = '💾 Simpan Jadwal';
+        btnSimpan.className = 'btn btn-primary';
+        btnSimpan.setAttribute('onclick', 'tambahJadwal()');
+    }
+    
+    const btnBatal = document.getElementById('btnBatalJadwal');
+    if (btnBatal) btnBatal.style.display = 'none';
 }
+
 function updateJamPreview() {
     const jamMulai = parseInt(document.getElementById('jJamMulai').value);
     const jumlahJam = parseInt(document.getElementById('jJmlJam').value);
@@ -345,18 +371,254 @@ function updateJamPreview() {
     }
     box.innerHTML = html;
 }
+
+// ========== FUNGSI BARU: Build Edit Groups ==========
+function buildEditGroups() {
+    const sorted = [...data.jadwal].sort((a,b) => 
+        hariList.indexOf(a.hari) - hariList.indexOf(b.hari) || 
+        parseInt(a.jam) - parseInt(b.jam)
+    );
+    
+    currentEditGroups = {};
+    sorted.forEach(j => {
+        const key = `${j.guru}|${j.kelas}|${j.mapel}|${j.ruang}|${j.hari}`;
+        if (!currentEditGroups[key]) {
+            currentEditGroups[key] = { 
+                ids: [j.id], 
+                jamMulai: parseInt(j.jam), 
+                jumlah: 1, 
+                data: j 
+            };
+        } else {
+            const b = currentEditGroups[key];
+            if (parseInt(j.jam) === b.jamMulai + b.jumlah) {
+                b.ids.push(j.id);
+                b.jumlah++;
+            } else {
+                const newKey = key + `#${j.jam}`;
+                currentEditGroups[newKey] = { 
+                    ids: [j.id], 
+                    jamMulai: parseInt(j.jam), 
+                    jumlah: 1, 
+                    data: j 
+                };
+            }
+        }
+    });
+    return currentEditGroups;
+}
+
+// ========== FUNGSI BARU: Edit Jadwal ==========
+function editJadwal(groupId) {
+    const groups = buildEditGroups();
+    const keys = Object.keys(groups);
+    const idx = parseInt(groupId.replace('grp_',''));
+    const targetGroup = groups[keys[idx]];
+    
+    if (!targetGroup) { alert('Jadwal tidak ditemukan!'); return; }
+    
+    const jadwal = targetGroup.data;
+    
+    // Isi form dengan data
+    const tingkatan = getTingkatanKelas(jadwal.kelas);
+    document.getElementById('jTingkatan').value = tingkatan;
+    filterInputByTingkatan();
+    
+    document.getElementById('jGuru').value = jadwal.guru;
+    document.getElementById('jMapel').value = jadwal.mapel;
+    document.getElementById('jKelas').value = jadwal.kelas;
+    document.getElementById('jRuang').value = jadwal.ruang;
+    document.getElementById('jHari').value = jadwal.hari;
+    document.getElementById('jJamMulai').value = String(targetGroup.jamMulai);
+    document.getElementById('jJmlJam').value = String(targetGroup.jumlah);
+    
+    updateJamPreview();
+    
+    // Aktifkan mode edit
+    editMode = true;
+    editGroupIds = targetGroup.ids;
+    
+    // Ubah UI form
+    const titleEl = document.getElementById('formJadwalTitle');
+    if (titleEl) titleEl.innerText = `✏️ Edit Jadwal (${targetGroup.jumlah} jam)`;
+    
+    const btnSimpan = document.getElementById('btnSimpanJadwal');
+    if (btnSimpan) {
+        btnSimpan.innerText = '💾 Simpan Perubahan';
+        btnSimpan.className = 'btn btn-warning';
+        btnSimpan.setAttribute('onclick', 'updateJadwal()');
+    }
+    
+    // Tampilkan tombol batal
+    let btnBatal = document.getElementById('btnBatalJadwal');
+    if (!btnBatal) {
+        btnBatal = document.createElement('button');
+        btnBatal.id = 'btnBatalJadwal';
+        btnBatal.className = 'btn btn-outline';
+        btnBatal.innerText = '❌ Batal Edit';
+        btnBatal.onclick = batalEditJadwal;
+        btnBatal.style.marginRight = '5px';
+        btnBatal.style.marginBottom = '5px';
+        btnSimpan.parentNode.insertBefore(btnBatal, btnSimpan.nextSibling);
+    }
+    btnBatal.style.display = 'inline-block';
+    
+    // Tampilkan status edit
+    const status = document.getElementById('inputStatus');
+    if (status) {
+        status.innerHTML = `<div class="alert alert-info">✏️ <strong>Mode Edit:</strong> Mengubah jadwal ${targetGroup.jumlah} jam (${jadwal.hari} Jam ${targetGroup.jamMulai}-${targetGroup.jamMulai + targetGroup.jumlah - 1}). Ubah data lalu klik "Simpan Perubahan".</div>`;
+    }
+    
+    // Scroll ke form
+    document.getElementById('input').scrollIntoView({ behavior: 'smooth', block: 'start' });
+}
+
+// ========== FUNGSI BARU: Update Jadwal ==========
+function updateJadwal() {
+    if (!editMode || editGroupIds.length === 0) {
+        return alert('Tidak ada jadwal yang sedang diedit!');
+    }
+    
+    const guru = document.getElementById('jGuru').value;
+    const mapel = document.getElementById('jMapel').value;
+    const kelas = document.getElementById('jKelas').value;
+    const ruang = document.getElementById('jRuang').value;
+    const hari = document.getElementById('jHari').value;
+    const jamMulai = parseInt(document.getElementById('jJamMulai').value);
+    const jumlahJam = parseInt(document.getElementById('jJmlJam').value);
+    const status = document.getElementById('inputStatus');
+    
+    if (!guru || !mapel || !kelas || !ruang) {
+        status.innerHTML = '<div class="alert alert-danger">⚠️ Lengkapi semua field!</div>';
+        return;
+    }
+    
+    if (hari === 'Jumat') {
+        status.innerHTML = '<div class="alert alert-danger">🚫 <strong>HARI LIBUR!</strong> Jumat tidak dapat dijadwalkan.</div>';
+        return;
+    }
+    
+    const jamAkhir = jamMulai + jumlahJam - 1;
+    if (jamAkhir > 8) {
+        status.innerHTML = `<div class="alert alert-danger">🚫 Blok jam melewati Jam 8!</div>`;
+        return;
+    }
+    
+    const jams = [];
+    for (let i = 0; i < jumlahJam; i++) jams.push(String(jamMulai + i));
+    
+    // Cek bentrok dengan jadwal LAIN (exclude yang sedang diedit)
+    for (let jam of jams) {
+        if (data.jadwal.find(j => j.guru === guru && j.hari === hari && j.jam === jam && !editGroupIds.includes(j.id))) {
+            const g = data.guru.find(x => x.nip === guru);
+            status.innerHTML = `<div class="alert alert-danger">🚫 <strong>BENTROK GURU!</strong> ${g.nama} sudah mengajar ${hari} jam ${jam}.</div>`;
+            return;
+        }
+        if (data.jadwal.find(j => j.kelas === kelas && j.hari === hari && j.jam === jam && !editGroupIds.includes(j.id))) {
+            status.innerHTML = `<div class="alert alert-danger">🚫 <strong>BENTROK KELAS!</strong> ${kelas} sudah ada jadwal ${hari} jam ${jam}.</div>`;
+            return;
+        }
+        if (data.jadwal.find(j => j.ruang === ruang && j.hari === hari && j.jam === jam && !editGroupIds.includes(j.id))) {
+            status.innerHTML = `<div class="alert alert-danger">🚫 <strong>BENTROK RUANGAN!</strong></div>`;
+            return;
+        }
+    }
+    
+    // Hapus jadwal lama (semua ID dalam grup)
+    data.jadwal = data.jadwal.filter(j => !editGroupIds.includes(j.id));
+    
+    // Tambah jadwal baru
+    const baseId = Date.now();
+    for (let i = 0; i < jams.length; i++) {
+        data.jadwal.push({ guru, mapel, kelas, ruang, hari, jam: jams[i], id: baseId + i });
+    }
+    
+    save();
+    renderJadwal();
+    status.innerHTML = `<div class="alert alert-success">✅ Jadwal berhasil diperbarui! (${jumlahJam} jam, ${hari} Jam ${jams[0]}-${jams[jams.length-1]})</div>`;
+    
+    batalEditJadwal();
+}
+
+// ========== FUNGSI BARU: Batal Edit ==========
+function batalEditJadwal() {
+    editMode = false;
+    editGroupIds = [];
+    
+    const titleEl = document.getElementById('formJadwalTitle');
+    if (titleEl) titleEl.innerText = '✏️ Input Jadwal Pembelajaran';
+    
+    const btnSimpan = document.getElementById('btnSimpanJadwal');
+    if (btnSimpan) {
+        btnSimpan.innerText = '💾 Simpan Jadwal';
+        btnSimpan.className = 'btn btn-primary';
+        btnSimpan.setAttribute('onclick', 'tambahJadwal()');
+    }
+    
+    const btnBatal = document.getElementById('btnBatalJadwal');
+    if (btnBatal) btnBatal.style.display = 'none';
+    
+    const status = document.getElementById('inputStatus');
+    if (status) status.innerHTML = '';
+    
+    resetFormJadwal();
+}
+
+// ========== FUNGSI BARU: Render Jadwal dengan Tombol Edit ==========
 function renderJadwal() {
-    const sorted = [...data.jadwal].sort((a,b) => hariList.indexOf(a.hari)-hariList.indexOf(b.hari) || a.jam-b.jam);
+    const groups = buildEditGroups();
+    const keys = Object.keys(groups);
+    
+    // Bangun map: id -> index grup
+    const idToGroupIdx = {};
+    keys.forEach((key, idx) => {
+        groups[key].ids.forEach(id => {
+            idToGroupIdx[String(id)] = idx;
+        });
+    });
+    
+    const sorted = [...data.jadwal].sort((a,b) => 
+        hariList.indexOf(a.hari) - hariList.indexOf(b.hari) || 
+        parseInt(a.jam) - parseInt(b.jam)
+    );
+    
     document.getElementById('tblJadwal').innerHTML = sorted.map(j => {
-        const g = data.guru.find(x => x.nip === j.guru), m = data.mapel.find(x => x.kode === j.mapel);
+        const g = data.guru.find(x => x.nip === j.guru);
+        const m = data.mapel.find(x => x.kode === j.mapel);
         const tingkatan = getTingkatanKelas(j.kelas);
-        return `<tr><td><strong>${j.hari}</strong></td><td>${j.jam} (${waktuMap[j.jam]})</td><td><span class="badge badge-tingkatan">${tingkatan}</span></td><td>${j.kelas}</td>
-        <td><span class="badge" style="background:${m?m.warna:'#ccc'}">${m?m.nama:j.mapel}</span></td>
-        <td>${g?g.nama:'-'}</td><td>${j.ruang}</td><td><span class="badge badge-success">✓ Valid</span></td>
-        <td><button class="btn btn-danger btn-sm" onclick="hapusJadwal(${j.id})">Hapus</button></td></tr>`;
+        const grpIdx = idToGroupIdx[String(j.id)];
+        const grp = grpIdx !== undefined ? groups[keys[grpIdx]] : null;
+        const isBlokAwal = grp && grp.ids[0] === j.id;
+        const jumlahJam = grp ? grp.jumlah : 1;
+        
+        const btnEdit = isBlokAwal 
+            ? `<button class="btn btn-warning btn-sm" onclick="editJadwal('grp_${grpIdx}')" style="margin-right:5px;">✏️ Edit</button>` 
+            : `<span style="color:#999; font-size:11px;">↳ bagian blok</span>`;
+        
+        return `<tr>
+            <td><strong>${j.hari}</strong></td>
+            <td>${j.jam} (${waktuMap[j.jam]})</td>
+            <td><span class="badge badge-tingkatan">${tingkatan}</span></td>
+            <td>${j.kelas}</td>
+            <td><span class="badge" style="background:${m?m.warna:'#ccc'}">${m?m.nama:j.mapel}</span></td>
+            <td>${g?g.nama:'-'}</td>
+            <td>${j.ruang}</td>
+            <td><span class="badge badge-success">✓ Valid${jumlahJam > 1 ? ' (' + jumlahJam + ' jam)' : ''}</span></td>
+            <td>
+                ${btnEdit}
+                <button class="btn btn-danger btn-sm" onclick="hapusJadwal(${j.id})">Hapus</button>
+            </td>
+        </tr>`;
     }).join('') || '<tr><td colspan="9" style="text-align:center;color:#999;">Belum ada jadwal</td></tr>';
 }
-function hapusJadwal(id) { if(confirm('Hapus?')){data.jadwal = data.jadwal.filter(j => j.id !== id); save(); renderJadwal();} }
+
+function hapusJadwal(id) { 
+    if(confirm('Hapus jadwal ini?')) {
+        data.jadwal = data.jadwal.filter(j => j.id !== id); 
+        save(); 
+        renderJadwal();
+    }
+}
 
 // ========== VIEW ==========
 function initView() {
