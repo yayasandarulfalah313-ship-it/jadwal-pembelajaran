@@ -117,14 +117,13 @@
             </div>
         </div>
 
-        <!-- INPUT JADWAL -->
+        <!-- INPUT JADWAL (DENGAN ID UNTUK FITUR EDIT) -->
         <div id="input" class="page">
             <div class="panel">
-                <h3>✏️ Input Jadwal Pembelajaran</h3>
+                <h3 id="formJadwalTitle">✏️ Input Jadwal Pembelajaran</h3>
                 <div class="alert alert-info">💡 Sistem akan otomatis mendeteksi bentrok pada <strong>Guru</strong>, <strong>Kelas</strong>, dan <strong>Ruangan</strong>.</div>
                 <div id="inputStatus"></div>
                 
-                <!-- ===== MODEL BARU: JAM MULAI + JUMLAH JAM ===== -->
                 <div class="form-grid">
                     <div class="form-group"><label>Tingkatan</label>
                         <select id="jTingkatan" onchange="filterInputByTingkatan()">
@@ -139,7 +138,6 @@
                     <div class="form-group"><label>Kelas</label><select id="jKelas"><option value="">-- Pilih Kelas --</option></select></div>
                     <div class="form-group"><label>Ruangan</label><select id="jRuang"><option value="">-- Pilih Ruangan --</option></select></div>
                     
-                    <!-- PERUBAHAN 1a: HARI DENGAN OPSI LIBUR -->
                     <div class="form-group"><label>Hari</label>
                         <select id="jHari">
                             <option>Senin</option>
@@ -172,15 +170,15 @@
                             <option value="4">4 Jam</option>
                         </select>
                     </div>
-                    <!-- PREVIEW OTOMATIS -->
                     <div class="form-group" style="grid-column: 1 / -1;">
                         <label>Pratinjau Blok Jam</label>
                         <div id="jamPreview" class="jam-preview">Pilih jam untuk melihat pratinjau.</div>
                     </div>
                 </div>
                 
-                <button class="btn btn-primary" onclick="tambahJadwal()">💾 Simpan Jadwal</button>
-                <button class="btn btn-warning" onclick="resetFormJadwal()">🔄 Reset Form</button>
+                <button class="btn btn-primary" id="btnSimpanJadwal" onclick="tambahJadwal()">💾 Simpan Jadwal</button>
+                <button class="btn btn-warning" id="btnResetJadwal" onclick="resetFormJadwal()">🔄 Reset Form</button>
+                
                 <h3 style="margin-top:30px;">📋 Daftar Jadwal</h3>
                 <table><thead><tr><th>Hari</th><th>Jam</th><th>Tingkatan</th><th>Kelas</th><th>Mapel</th><th>Guru</th><th>Ruangan</th><th>Status</th><th>Aksi</th></tr></thead><tbody id="tblJadwal"></tbody></table>
             </div>
@@ -192,7 +190,6 @@
                 <h3>👁️ Lihat Jadwal</h3>
                 <div class="form-grid">
                     <div class="form-group"><label>Tampilkan Berdasarkan</label>
-                        <!-- PERUBAHAN 1b: TAMBAHAN OPSI ANALISIS KEKOSONGAN -->
                         <select id="viewMode" onchange="initView()">
                             <option value="kelas">Per Kelas</option>
                             <option value="guru">Per Guru</option>
@@ -226,13 +223,11 @@
                 <h3>🖨️ Cetak Roster PDF (Format aSc Timetables)</h3>
                 <div class="alert alert-info">Cetak jadwal dalam format PDF. Tersedia 2 opsi: <strong>Roster Guru</strong> dan <strong>Jadwal Kelas</strong>. Logo instansi akan sejajar dengan judul kop.</div>
                 
-                <!-- TABS CETAK -->
                 <div class="tabs">
                     <div class="tab active" onclick="showTabCetak('cetakGuru', this)">👨‍🏫 Roster Per Guru</div>
                     <div class="tab" onclick="showTabCetak('cetakKelas', this)">🏫 Jadwal Per Kelas</div>
                 </div>
 
-                <!-- CETAK PER GURU -->
                 <div id="cetakGuru" class="tab-content-cetak active">
                     <div class="form-grid">
                         <div class="form-group"><label>Pilih Guru:</label><select id="cetakGuruSelect" onchange="previewRoster()"><option value="">-- Pilih Guru --</option></select></div>
@@ -240,7 +235,6 @@
                     <button class="btn btn-primary" onclick="downloadPDF('guru')" id="btnDownloadGuru" disabled>📥 Download Roster Guru sebagai PDF</button>
                 </div>
 
-                <!-- CETAK PER KELAS -->
                 <div id="cetakKelas" class="tab-content-cetak">
                     <div class="form-grid">
                         <div class="form-group"><label>Pilih Tingkatan:</label>
@@ -258,7 +252,6 @@
 
                 <hr style="margin: 25px 0; border: 0; border-top: 1px solid #eee;">
                 
-                <!-- AREA YANG AKAN DICETAK -->
                 <div id="areaCetakPDF">
                     <div class="kop-surat">
                         <img id="pdfLogo" class="kop-logo" src="" alt="Logo" style="display:none;">
