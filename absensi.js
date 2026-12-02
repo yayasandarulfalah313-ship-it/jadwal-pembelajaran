@@ -1,5 +1,5 @@
 // ============================================================
-// SIJAB ABSENSI - Versi Blok Jam (1 ceklok = N jam)
+// SIJAB ABSENSI - Versi Blok Jam + Rekap per Tingkatan
 // ============================================================
 const ADMIN_USER = 'admin';
 const ADMIN_PASS = 'admin123';
@@ -107,6 +107,14 @@ function getUsers() {
 
 function setUsersLocal(d) { localStorage.setItem('sijab_users', JSON.stringify(d)); }
 function setAbsensiLocal(d) { localStorage.setItem('sijab_absensi', JSON.stringify(d)); }
+
+// ============================================================
+// HELPER: Nama Kelas → Tingkatan (BARU)
+// ============================================================
+function getTingkatanKelas(namaKelas) {
+    const k = getSijabData().kelas.find(x => x.nama === namaKelas);
+    return k ? (k.tingkatan || '-') : '-';
+}
 
 // ============================================================
 // UTILITAS WAKTU
@@ -244,15 +252,17 @@ function renderUserTable() {
         '<tr><td colspan="4" style="text-align:center;color:#999;">Belum ada akun guru</td></tr>';
 }
 
+// ========== DIPERBAIKI: Tambah kolom Tingkatan ==========
 function renderAbsensiTable() {
     const rows = getAbsensi().slice().reverse();
     document.getElementById('absensiCount').textContent = `(${rows.length} record dari server)`;
     document.querySelector('#absensiTable tbody').innerHTML = rows.map(r => `
         <tr>
             <td>${r.tanggal}</td><td>${r.nama}</td><td>${r.nip}</td>
-            <td>${r.kelas}</td><td>${r.jam} (${r.totalJam || 1} jam)</td><td>${r.keterangan}</td>
+            <td>${r.kelas}</td><td>${getTingkatanKelas(r.kelas)}</td>
+            <td>${r.jam} (${r.totalJam || 1} jam)</td><td>${r.keterangan}</td>
         </tr>`).join('') ||
-        '<tr><td colspan="6" style="text-align:center;color:#999;">Belum ada data absensi di server</td></tr>';
+        '<tr><td colspan="7" style="text-align:center;color:#999;">Belum ada data absensi di server</td></tr>';
 }
 
 async function testConnection() {
@@ -371,23 +381,33 @@ function downloadCSV(filename, rows) {
     const a = document.createElement('a');
     a.href = URL.createObjectURL(blob); a.download = filename; a.click();
 }
+
 function exportCSV1() {
     const rows = getAbsensi();
-    const data = [['Tanggal','Nama Guru','NIP','Kelas','Jam','Jumlah Jam','Keterangan','Foto','Waktu Masuk','Waktu Keluar','Lokasi']];
-    rows.forEach(r => data.push([r.tanggal, r.nama, r.nip, r.kelas, r.jam, r.totalJam || 1, r.keterangan, r.foto ? 'ADA' : '', r.waktuAbsensi, r.waktuKeluar || '', r.lokasi]));
+    const data = [['Tanggal','Nama Guru','NIP','Kelas','Tingkatan','Jam','Jumlah Jam','Keterangan','Foto','Waktu Masuk','Waktu Keluar','Lokasi']];
+    rows.forEach(r => data.push([r.tanggal, r.nama, r.nip, r.kelas, getTingkatanKelas(r.kelas), r.jam, r.totalJam || 1, r.keterangan, r.foto ? 'ADA' : '', r.waktuAbsensi, r.waktuKeluar || '', r.lokasi]));
     downloadCSV('DATA1_Absensi.csv', data);
 }
+
+// ========== DIPERBAIKI: Export 3 file terpisah per tingkatan ==========
 function exportCSV2() {
     const rows = getAbsensi();
-    const map = {};
-    rows.forEach(r => {
-        if (!map[r.nip]) map[r.nip] = { nama: r.nama, total: 0, hadir: 0 };
-        map[r.nip].total += (r.totalJam || 1);
-        map[r.nip].hadir += (r.totalJam || 1);
+    const TINGKATAN = ['MA', 'SMP', 'MTs'];
+    
+    TINGKATAN.forEach((t, i) => {
+        const map = {};
+        rows.forEach(r => {
+            if (getTingkatanKelas(r.kelas) !== t) return;
+            if (!map[r.nip]) map[r.nip] = { nama: r.nama, total: 0, hadir: 0 };
+            map[r.nip].total += (r.totalJam || 1);
+            map[r.nip].hadir += 1;
+        });
+        const data = [['Nama','Total Jam','Tidak Hadir','Hadir']];
+        Object.values(map).forEach(m => data.push([m.nama, m.total, 0, m.hadir]));
+        setTimeout(() => downloadCSV('DATA2_' + t + '.csv', data), i * 600);
     });
-    const data = [['Nama','Total Jam','Tidak Hadir','Hadir']];
-    Object.values(map).forEach(m => data.push([m.nama, m.total, 0, m.hadir]));
-    downloadCSV('DATA2_Rekap.csv', data);
+    
+    alert('✅ 3 file rekap diunduh:\n• DATA2_MA.csv\n• DATA2_SMP.csv\n• DATA2_MTs.csv');
 }
 
 // ============================================================
@@ -402,7 +422,6 @@ function showGuruTab(tabId, el) {
     if (tabId === 'tabProfil') renderProfil();
 }
 
-// Ambil slot mentah per jam untuk guru hari ini
 function slotHariIni(nip) {
     const sj = getSijabData();
     return sj.jadwal
@@ -410,7 +429,6 @@ function slotHariIni(nip) {
         .sort((a,b) => parseInt(a.jam) - parseInt(b.jam));
 }
 
-// Gabungkan jam berturut-turut (kelas/mapel/ruang sama) menjadi BLOK
 function groupSlots(slots) {
     const groups = [];
     slots.forEach(j => {
@@ -439,7 +457,6 @@ function blokHariIni(nip) {
     return groupSlots(slotHariIni(nip));
 }
 
-// Status waktu untuk satu BLOK (mulai jam pertama s/d selesai jam terakhir)
 function cekStatusBlok(blok) {
     const wMulai = WAKTU_MAP[String(blok.jamMulai)];
     const wSelesai = WAKTU_MAP[String(blok.jamAkhir)];
@@ -460,7 +477,6 @@ function cekStatusBlok(blok) {
     }
 }
 
-// Cek apakah blok ini sudah diabsen hari ini
 function sudahAbsenBlok(blok, nip) {
     const jamKey = blok.jamList.join('-');
     return getAbsensi().find(r =>
@@ -471,7 +487,6 @@ function sudahAbsenBlok(blok, nip) {
     );
 }
 
-// Render daftar jadwal (1 card per BLOK)
 function renderDaftarJadwal() {
     const s = getSession();
     if (!s) return;
@@ -582,7 +597,6 @@ function loadGuruData() {
     renderRiwayatHariIni();
 }
 
-// Mulai absen untuk satu BLOK
 function mulaiAbsenBlok(idx) {
     const s = getSession();
     const bloks = blokHariIni(s.nip);
@@ -625,7 +639,6 @@ function mulaiAbsenBlok(idx) {
     setTimeout(() => { triggerKamera(); }, 300);
 }
 
-// Fallback kompatibilitas (jika HTML lama memanggil mulaiAbsen())
 function mulaiAbsen() {
     const s = getSession();
     const bloks = blokHariIni(s.nip);
