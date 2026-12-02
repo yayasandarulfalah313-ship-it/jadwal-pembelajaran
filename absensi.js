@@ -1,5 +1,6 @@
 // ============================================================
 // SIJAB ABSENSI - Versi Blok Jam + Rekap per Tingkatan
+// PERBAIKAN: Hadir = Total Jam Mengajar (bukan jumlah absen)
 // ============================================================
 const ADMIN_USER = 'admin';
 const ADMIN_PASS = 'admin123';
@@ -109,7 +110,7 @@ function setUsersLocal(d) { localStorage.setItem('sijab_users', JSON.stringify(d
 function setAbsensiLocal(d) { localStorage.setItem('sijab_absensi', JSON.stringify(d)); }
 
 // ============================================================
-// HELPER: Nama Kelas → Tingkatan (BARU)
+// HELPER: Nama Kelas → Tingkatan
 // ============================================================
 function getTingkatanKelas(namaKelas) {
     const k = getSijabData().kelas.find(x => x.nama === namaKelas);
@@ -252,7 +253,6 @@ function renderUserTable() {
         '<tr><td colspan="4" style="text-align:center;color:#999;">Belum ada akun guru</td></tr>';
 }
 
-// ========== DIPERBAIKI: Tambah kolom Tingkatan ==========
 function renderAbsensiTable() {
     const rows = getAbsensi().slice().reverse();
     document.getElementById('absensiCount').textContent = `(${rows.length} record dari server)`;
@@ -389,7 +389,9 @@ function exportCSV1() {
     downloadCSV('DATA1_Absensi.csv', data);
 }
 
-// ========== DIPERBAIKI: Export 3 file terpisah per tingkatan ==========
+// ============================================================
+// ✅ DIPERBAIKI: Hadir = Total Jam Mengajar (bukan jumlah absen)
+// ============================================================
 function exportCSV2() {
     const rows = getAbsensi();
     const TINGKATAN = ['MA', 'SMP', 'MTs'];
@@ -398,16 +400,23 @@ function exportCSV2() {
         const map = {};
         rows.forEach(r => {
             if (getTingkatanKelas(r.kelas) !== t) return;
-            if (!map[r.nip]) map[r.nip] = { nama: r.nama, total: 0, hadir: 0 };
-            map[r.nip].total += (r.totalJam || 1);
-            map[r.nip].hadir += 1;
+            if (!map[r.nip]) map[r.nip] = { nama: r.nama, totalJam: 0, hadir: 0 };
+            
+            // ✅ PERUBAHAN PENTING:
+            // totalJam += totalJam (jumlah jam mengajar dari absen ini)
+            // hadir += totalJam (bukan += 1)
+            const jamMengajar = parseInt(r.totalJam) || 1;
+            map[r.nip].totalJam += jamMengajar;
+            map[r.nip].hadir += jamMengajar;  // ✅ Hadir = total jam mengajar
         });
-        const data = [['Nama','Total Jam','Tidak Hadir','Hadir']];
-        Object.values(map).forEach(m => data.push([m.nama, m.total, 0, m.hadir]));
+        
+        // ✅ Header diperbarui agar lebih jelas
+        const data = [['Nama','Total Jam Mengajar','Tidak Hadir','Hadir (Jam)']];
+        Object.values(map).forEach(m => data.push([m.nama, m.totalJam, 0, m.hadir]));
         setTimeout(() => downloadCSV('DATA2_' + t + '.csv', data), i * 600);
     });
     
-    alert('✅ 3 file rekap diunduh:\n• DATA2_MA.csv\n• DATA2_SMP.csv\n• DATA2_MTs.csv');
+    alert('✅ 3 file rekap diunduh:\n• DATA2_MA.csv\n• DATA2_SMP.csv\n• DATA2_MTs.csv\n\n💡 Kolom "Hadir" sekarang menunjukkan TOTAL JAM MENGAJAR, bukan jumlah absen.');
 }
 
 // ============================================================
