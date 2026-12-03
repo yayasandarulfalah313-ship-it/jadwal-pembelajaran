@@ -1,6 +1,6 @@
 // ============================================================
 // SIJAB ABSENSI - Versi Blok Jam + Rekap per Tingkatan
-// PERBAIKAN: Hadir = Total Jam Mengajar (bukan jumlah absen)
+// PERBAIKAN: Hadir = Total Jam Mengajar + Anti Lock Timeout
 // ============================================================
 const ADMIN_USER = 'admin';
 const ADMIN_PASS = 'admin123';
@@ -24,21 +24,65 @@ let SYNC_CACHE = { absensi: [], akun: [], sijab: null, lastSync: 0 };
 let jadwalTimer = null;
 
 // ============================================================
-// NETWORK
+// OFFLINE QUEUE (untuk simpan data jika server sibuk)
 // ============================================================
-async function apiPost(action, data) {
+function getQueue() { return JSON.parse(localStorage.getItem('sijab_queue') || '[]'); }
+function setQueue(d) { localStorage.setItem('sijab_queue', JSON.stringify(d)); }
+
+// ============================================================
+// NETWORK dengan RETRY + OFFLINE QUEUE
+// ============================================================
+async function apiPost(action, data, allowQueue) {
     const payload = Object.assign({ action: action }, data);
-    try {
-        const res = await fetch(SHEET_URL, {
-            method: 'POST',
-            headers: { 'Content-Type': 'text/plain;charset=utf-8' },
-            body: JSON.stringify(payload),
-            redirect: 'follow'
-        });
-        return await res.json();
-    } catch (e) {
-        console.error('API POST error:', e);
-        return { ok: false, error: e.message };
+    const body = JSON.stringify(payload);
+    const maxTry = 3;
+    let lastErr = '';
+    
+    for (let i = 0; i < maxTry; i++) {
+        try {
+            const res = await fetch(SHEET_URL, {
+                method: 'POST',
+                headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+                body: body,
+                redirect: 'follow'
+            });
+            const result = await res.json();
+            if (result.ok) return result;
+            lastErr = result.error || 'Server sibuk';
+        } catch (e) {
+            lastErr = e.message;
+        }
+        await new Promise(r => setTimeout(r, 1500 * (i + 1)));
+    }
+    
+    // Gagal setelah 3x → simpan ke queue (jika diizinkan)
+    if (allowQueue) {
+        const q = getQueue();
+        q.push(payload);
+        setQueue(q);
+    }
+    return { ok: false, error: lastErr, queued: allowQueue };
+}
+
+// Kirim ulang data yang tertahan di queue
+async function flushQueue() {
+    const q = getQueue();
+    if (q.length === 0) return;
+    console.log('📤 Mengirim ' + q.length + ' data tertahan...');
+    for (let i = q.length - 1; i >= 0; i--) {
+        try {
+            const res = await fetch(SHEET_URL, {
+                method: 'POST',
+                headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+                body: JSON.stringify(q[i]),
+                redirect: 'follow'
+            });
+            const result = await res.json();
+            if (result.ok) {
+                q.splice(i, 1);
+                setQueue(q);
+            }
+        } catch (e) { break; }
     }
 }
 
@@ -389,9 +433,7 @@ function exportCSV1() {
     downloadCSV('DATA1_Absensi.csv', data);
 }
 
-// ============================================================
 // ✅ DIPERBAIKI: Hadir = Total Jam Mengajar (bukan jumlah absen)
-// ============================================================
 function exportCSV2() {
     const rows = getAbsensi();
     const TINGKATAN = ['MA', 'SMP', 'MTs'];
@@ -401,22 +443,16 @@ function exportCSV2() {
         rows.forEach(r => {
             if (getTingkatanKelas(r.kelas) !== t) return;
             if (!map[r.nip]) map[r.nip] = { nama: r.nama, totalJam: 0, hadir: 0 };
-            
-            // ✅ PERUBAHAN PENTING:
-            // totalJam += totalJam (jumlah jam mengajar dari absen ini)
-            // hadir += totalJam (bukan += 1)
             const jamMengajar = parseInt(r.totalJam) || 1;
             map[r.nip].totalJam += jamMengajar;
-            map[r.nip].hadir += jamMengajar;  // ✅ Hadir = total jam mengajar
+            map[r.nip].hadir += jamMengajar;
         });
-        
-        // ✅ Header diperbarui agar lebih jelas
         const data = [['Nama','Total Jam Mengajar','Tidak Hadir','Hadir (Jam)']];
         Object.values(map).forEach(m => data.push([m.nama, m.totalJam, 0, m.hadir]));
         setTimeout(() => downloadCSV('DATA2_' + t + '.csv', data), i * 600);
     });
     
-    alert('✅ 3 file rekap diunduh:\n• DATA2_MA.csv\n• DATA2_SMP.csv\n• DATA2_MTs.csv\n\n💡 Kolom "Hadir" sekarang menunjukkan TOTAL JAM MENGAJAR, bukan jumlah absen.');
+    alert('✅ 3 file rekap diunduh:\n• DATA2_MA.csv\n• DATA2_SMP.csv\n• DATA2_MTs.csv\n\n💡 Kolom "Hadir" menunjukkan TOTAL JAM MENGAJAR.');
 }
 
 // ============================================================
@@ -771,6 +807,7 @@ function kembaliKeBeranda() {
     renderDaftarJadwal();
 }
 
+// ✅ DIPERBAIKI: Simpan lokal dulu, kirim dengan retry + queue
 async function kirimAbsensi() {
     const s = getSession();
     const ket = document.getElementById('ketInput').value.trim();
@@ -794,27 +831,30 @@ async function kirimAbsensi() {
         id: Date.now(),
         nip: s.nip, nama: s.nama,
         tanggal: getTodayISO(), hari: getTodayName(),
-        kelas: b.kelas,
-        jam: b.jamList.join('-'),
-        jamList: b.jamList,
-        jamMulai: b.jamMulai,
-        jamAkhir: b.jamAkhir,
-        mapel: b.mapel, ruang: b.ruang,
-        totalJam: b.totalJam,
+        kelas: b.kelas, jam: b.jamList.join('-'), jamList: b.jamList,
+        jamMulai: b.jamMulai, jamAkhir: b.jamAkhir,
+        mapel: b.mapel, ruang: b.ruang, totalJam: b.totalJam,
         waktuAbsensi: waktu, waktuKeluar: null,
         foto: currentFoto, keterangan: ket, lokasi: currentLokasi
     };
-    
-    const result = await apiPost('appendAbsensi', payload);
-    if (result.ok) {
-        SYNC_CACHE.absensi.push(payload);
-        setAbsensiLocal(SYNC_CACHE.absensi);
-        alert(`✅ Absensi berhasil!\n\n📚 ${payload.mapel}\n🏫 ${payload.kelas}\n🕐 Jam ${payload.jam}\n📝 Tercatat ${payload.totalJam} jam mengajar`);
-    } else {
-        alert('❌ Gagal: ' + (result.error || 'Unknown'));
-    }
+
+    // ✅ Simpan lokal DULU agar tidak hilang
+    const rows = getAbsensi();
+    rows.push(payload);
+    setAbsensiLocal(rows);
+    SYNC_CACHE.absensi = rows;
+
+    // ✅ Kirim dengan retry + queue (allowQueue = true)
+    const result = await apiPost('appendAbsensi', payload, true);
 
     btn.disabled = false; btn.textContent = 'Kirim';
+
+    if (result.ok) {
+        alert(`✅ Absensi TERKIRIM!\n\n📚 ${b.mapel}\n🏫 ${b.kelas}\n🕐 Jam ${payload.jam}\n📝 ${b.totalJam} jam tercatat`);
+    } else {
+        alert(`✅ Absensi TERSIMPAN (offline).\nServer sedang sibuk, data akan dikirim otomatis saat terhubung.\n\n📝 ${b.totalJam} jam tercatat`);
+    }
+
     kembaliKeBeranda();
 }
 
@@ -823,6 +863,8 @@ async function kirimAbsensi() {
 // ============================================================
 window.addEventListener('load', async () => {
     await syncFromSheets();
+    await flushQueue();          // ✅ kirim data tertahan
     route();
 });
+window.addEventListener('online', flushQueue);   // ✅ saat internet pulih
 window.addEventListener('beforeunload', () => { stopJadwalTimer(); });
